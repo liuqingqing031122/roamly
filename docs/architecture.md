@@ -64,6 +64,9 @@ backend/
     evidence_prompt.py    # M3.2: versioned evidence extraction prompt
     evidence.py           # M3.2: evidence schemas, chunking, validation, cache
     evidence_cli.py       # M3.2: `roamly-extract-evidence` command
+    verification_prompt.py  # M4: versioned verification prompt
+    verification.py       # M4: verdict schemas, validation, cache
+    verification_cli.py   # M4: `roamly-verify` command
     evaluation/
       dataset.py          # Load and validate labelled datasets (read-only)
       runner.py           # Run the extraction pipeline over every case
@@ -185,12 +188,21 @@ Caching lives at the extraction layer (`ExtractionCache` in `extraction_cache.py
 - **No TTL.** Entries never expire. Extraction depends only on the source text and the configuration in the key, not on facts that change over time. Verification results (M4), which depend on live external evidence, must not reuse this cache without an expiry policy.
 - **Stored data.** Entries store hashes of the source text and prompt, not the full guide text. However, the cached claims contain verbatim `original_excerpt` passages and normalized statements derived from the guide, so cache files can hold fragments of user-submitted content. The cache directory (default `.roamly_cache/extractions/`) is local and excluded from git.
 
-## 8. Verification and verdict aggregation (Planned, M4)
+## 8. Verification (Implemented, M4)
 
-1. The LLM receives one claim, the optional visit date, and numbered evidence passages wrapped in explicit untrusted-content delimiters. It has no tools and may only return, per passage, a stance (`supports`, `contradicts`, `suggests_change`, `irrelevant`), a verbatim quote, and a short rationale.
-2. Citation check: each quote must be a substring of its evidence passage and reference an existing evidence ID; otherwise the assessment is discarded.
-3. Deterministic aggregation maps valid assessments to one of the four verdicts. Unresolved places or no relevant evidence yield `Unable to Verify`. The detailed rule table is finalised in M4 with table-driven tests.
-4. Date rules: if the visit date is a holiday or special date not covered by evidence, a limitation is added and no date-specific `Supported` verdict is given (AC-12). A `Supported` reservation verdict never implies availability (AC-09).
+M4 judges each claim against the evidence that M3.2 extracted for that claim. It accesses no website and searches for nothing new.
+
+- **Verdicts.** `supported` (the evidence supports the complete claim, including every qualifier), `contradicted` (the evidence explicitly conflicts with the claim for the same period and conditions), and `insufficient_evidence` (anything else: partial support, a missing condition, ambiguity, unresolved conflicts, or no evidence). `insufficient_evidence` never means the claim is false. These are not the four `domain.Verdict` values of the requirements (FR-14): `Potentially Outdated` needs publication dates and is not produced, and `Unable to Verify` is split into `insufficient_evidence` and the `not_verified` status. `domain.Verdict` and `domain.VerificationResult` are unchanged and unused so far.
+- **One LLM call per claim with evidence** (prompt `verification-v1`). The user message holds the claim (id, place, type, statement, scope) and only that claim's evidence (id, URL, verbatim excerpt), each in delimiters. The model returns `LLMVerification` (`claim_id`, `verdict`, `explanation`, `evidence_ids`) — untrusted output. The prompt forbids outside knowledge, unstated assumptions, partial support counted as support, absence counted as contradiction, and invented ids, and asks the model to say in the explanation when a verdict rests on an inference (for example that days missing from a schedule are closed days).
+- **Deterministic validation** rejects the whole output (status `failed`, the output kept as `rejected_output`) if the claim id differs, the verdict is not one of the three values, the explanation is empty, a cited id is unknown (`unknown_evidence_id`) or belongs to another claim (`other_claim_evidence_id`), or a `supported`/`contradicted` verdict cites nothing. Duplicate cited ids are merged. Validation checks structure and references only; it cannot tell whether the judgement is right or whether the explanation matches the verdict.
+- **Status versus verdict.** `ClaimVerification.status` describes the process and `verdict` the facts; a verdict exists only when the status is `completed`.
+  - `completed`: an LLM verdict, or `insufficient_evidence` with reason `no_evidence_found` when M3.2 checked the page and found nothing (no LLM call).
+  - `not_verified`: M3.2 had nothing to check (`page_unavailable`) or evidence extraction failed (`evidence_extraction_failed`); no verdict and no LLM call. The M3.2 status and reason are kept as `evidence_status` and `evidence_reason`, so "could not check" is never reported as "checked and found nothing".
+  - `failed`: the LLM call failed (`llm_error`) or its output was rejected; no verdict. Other claims are unaffected.
+- **Input checks.** Evidence records must match the claims one to one, each evidence item must belong to the claim it is listed under, and evidence ids must be unique; otherwise the input is refused before any LLM call.
+- **Output.** `roamly-verify` saves a `VerificationFile` (prompt version, model settings, the full evidence file, one `ClaimVerification` per claim with `explanation`, cited `evidence_ids`, their `source_urls`, and `error` where relevant). It prints the verdict counts and the not-verified and failed counts separately. Exit code 2 means at least one claim failed.
+- **Cache.** `VerificationCache` (`.roamly_cache/verification/`) stores the raw `LLMVerification`, keyed by the prompt version and text, response schema, model settings, and the hash of the full user prompt (claim, scope, evidence ids, URLs, and excerpts). Only output that passed validation is stored; LLM errors and rejected output are not, so re-running retries them. Validation runs again on every hit. No TTL: the verdict depends only on the inputs in the key, and new evidence produces a new key. `--no-cache` bypasses it.
+- **Not implemented:** visit-date and holiday rules (AC-12), `Potentially Outdated`, aggregation across several sources, and confidence scores.
 
 ## 9. Security (URL fetching implemented in M3.1; the rest planned)
 
@@ -249,6 +261,7 @@ Fake clients by default in tests, an on-disk response cache, at most three verif
 | D-017 | 2026-11-24 | Official websites are fetched by a dedicated `WebsiteFetcher` into page-level `SourcePage` records (separate from claim-level `Evidence`), with manual redirect handling and a public-address check per hop, standard-library text extraction, and a raw-HTML disk cache without expiry | Keeps retrieval outcomes (fetched, skipped, failed) apart from claim verification; manual redirects are the simplest way to apply the SSRF check to every hop; no new dependencies; caching raw HTML lets text-extraction fixes apply to cached pages |
 | D-018 | 2026-11-26 | Respect robots.txt with a minimal RFC 9309 matcher, conservatively (unretrievable robots.txt blocks the origin); make the fetch User-Agent configurable (`ROAMLY_FETCH_USER_AGENT`); do not fix DNS rebinding yet but document it as a residual SSRF risk with usage limits | Site owners' crawl rules are honoured without a crawler framework; the standard-library parser ignores wildcards, which could fetch disallowed pages; a rebinding fix needs private httpx internals or a custom transport, so it waits for an explicit decision |
 | D-019 | 2026-11-26 | Extract evidence with one LLM call per page (all its claims), validate excerpts deterministically against the page text, keep `domain.Evidence` unchanged and wrap it in a per-claim `ClaimEvidence` status, and cache raw LLM output per prompt hash | Fewer calls than one per claim; cross-language selection needs the LLM, but only verbatim page spans are accepted, so translations or invented text cannot become evidence; per-claim statuses keep "nothing found" separate from "LLM failed" and "no page"; validation changes apply to cached output |
+| D-020 | 2026-11-29 | Verify each claim with one LLM call over only its own M3.2 evidence; three verdicts (`supported`, `contradicted`, `insufficient_evidence`) separate from a process status (`completed`, `not_verified`, `failed`); claims without evidence never reach the LLM; any invalid reference rejects the whole output; cache only validated output | Per-claim calls make it impossible to mix evidence between claims; keeping status and verdict apart stops "could not check" from looking like a fact; a partly invalid answer is not trustworthy, so it is reported, not repaired; `domain.Verdict` is left unchanged until the four-verdict report of the requirements is designed (M5) |
 
 ## 13. Open questions
 

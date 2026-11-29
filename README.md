@@ -72,7 +72,7 @@ uv sync
 uv run pytest
 ```
 
-The current command-line flow covers claim extraction and place resolution; evidence retrieval and verification are not implemented yet.
+The current command-line flow covers claim extraction, place resolution, official-website evidence, and verification; there is no report or UI yet.
 
 1. Extract claims (calls the LLM; set `ROAMLY_LLM_API_KEY`, never commit it). The result is printed as JSON; local run outputs go to the git-ignored `.roamly_runs/`:
 
@@ -112,5 +112,13 @@ The current command-line flow covers claim extraction and place resolution; evid
    ```bash
    uv run roamly-extract-evidence .roamly_runs/pages.json --output .roamly_runs/evidence.json
    ```
+
+6. Verify each claim against its own evidence (calls the LLM once per claim with evidence; cached in `.roamly_cache/verification/`). Each claim gets `supported`, `contradicted`, or `insufficient_evidence` with a short explanation and the cited evidence; claims whose page was unavailable are `not_verified`, and failed LLM calls are reported separately:
+
+   ```bash
+   uv run roamly-verify .roamly_runs/evidence.json --output .roamly_runs/verification.json
+   ```
+
+   A verdict is an LLM's reading of official-website excerpts, checked only for structure and citations; `insufficient_evidence` does not mean the claim is false.
 
 `tests/fixtures/porto_guide.txt` is a short sample guide with real Porto places for manual testing; its statements have not been fact-checked.
