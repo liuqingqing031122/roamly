@@ -1,0 +1,571 @@
+{
+  "format_version": 1,
+  "prompt_version": "verification-v1",
+  "model_settings": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "response_format": {
+      "type": "json_object"
+    },
+    "thinking": {
+      "type": "disabled"
+    },
+    "temperature": 0,
+    "max_tokens": 4096
+  },
+  "evidence": {
+    "format_version": 1,
+    "prompt_version": "evidence-v1",
+    "model_settings": {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "response_format": {
+        "type": "json_object"
+      },
+      "thinking": {
+        "type": "disabled"
+      },
+      "temperature": 0,
+      "max_tokens": 4096
+    },
+    "pages": {
+      "format_version": 1,
+      "places": {
+        "format_version": 1,
+        "destination": "Porto, Portugal",
+        "extraction": {
+          "claims": [
+            {
+              "id": "claim-1",
+              "place_name": "Lello Bookshop",
+              "claim_type": "reservation",
+              "original_excerpt": "Entry requires a ticket bought\nonline in advance",
+              "normalized_statement": "Entry to Lello Bookshop requires a ticket bought online in advance.",
+              "scope": []
+            },
+            {
+              "id": "claim-2",
+              "place_name": "Lello Bookshop",
+              "claim_type": "opening_hours",
+              "original_excerpt": "the bookshop opens at 9am every day",
+              "normalized_statement": "Lello Bookshop opens at 9am every day.",
+              "scope": [
+                "every day"
+              ]
+            },
+            {
+              "id": "claim-3",
+              "place_name": "Torre dos Clérigos",
+              "claim_type": "opening_hours",
+              "original_excerpt": "The tower is open\ndaily from 9am to 7pm.",
+              "normalized_statement": "Torre dos Clérigos is open daily from 9am to 7pm.",
+              "scope": [
+                "daily"
+              ]
+            },
+            {
+              "id": "claim-4",
+              "place_name": "Majestic Café",
+              "claim_type": "reservation",
+              "original_excerpt": "the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only",
+              "normalized_statement": "Majestic Café accepts reservations for groups only.",
+              "scope": []
+            },
+            {
+              "id": "claim-5",
+              "place_name": "Majestic Café",
+              "claim_type": "closure",
+              "original_excerpt": "It is closed on Sundays.",
+              "normalized_statement": "Majestic Café is closed on Sundays.",
+              "scope": [
+                "on Sundays"
+              ]
+            }
+          ],
+          "skipped": [
+            {
+              "claim": {
+                "place_name": "Lello Bookshop",
+                "claim_type": "unsupported",
+                "assertion_kind": "observation",
+                "original_excerpt": "We queued for twenty minutes at the bookshop on a Saturday morning.",
+                "normalized_statement": "The author queued for twenty minutes at Lello Bookshop on a Saturday morning.",
+                "scope": [
+                  "on a Saturday morning"
+                ]
+              },
+              "reason": "unsupported_type"
+            }
+          ]
+        },
+        "resolutions": [
+          {
+            "place_name": "Lello Bookshop",
+            "claim_ids": [
+              "claim-1",
+              "claim-2"
+            ],
+            "status": "resolved",
+            "reason": "manually_confirmed",
+            "place": {
+              "provider": "nominatim",
+              "provider_id": "node/12514092225",
+              "name": "Lello & Irmao Bookstore",
+              "display_name": "Lello & Irmao Bookstore, Rua das Carmelitas, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-161, Portugal",
+              "lat": 41.1468317,
+              "lon": -8.6148485,
+              "areas": [
+                "Historic Zone of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "shop:books",
+              "website": "https://www.livrarialello.pt/"
+            },
+            "candidates": [
+              {
+                "provider": "nominatim",
+                "provider_id": "node/12514092225",
+                "name": "Lello & Irmao Bookstore",
+                "display_name": "Lello & Irmao Bookstore, Rua das Carmelitas, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-161, Portugal",
+                "lat": 41.1468317,
+                "lon": -8.6148485,
+                "areas": [
+                  "Historic Zone of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "shop:books",
+                "website": "https://www.livrarialello.pt/"
+              },
+              {
+                "provider": "nominatim",
+                "provider_id": "way/229270821",
+                "name": "Livraria Lello e Irmão",
+                "display_name": "Livraria Lello e Irmão, 144, Rua das Carmelitas, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-161, Portugal",
+                "lat": 41.1468933,
+                "lon": -8.6147867,
+                "areas": [
+                  "Historic Zone of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "building:yes",
+                "website": null
+              },
+              {
+                "provider": "nominatim",
+                "provider_id": "node/6541146293",
+                "name": "Edifício da Livraria Lello e Irmão (97)",
+                "display_name": "Edifício da Livraria Lello e Irmão (97), Rua das Carmelitas, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-161, Portugal",
+                "lat": 41.146817,
+                "lon": -8.6149114,
+                "areas": [
+                  "Historic Zone of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "information:board",
+                "website": null
+              }
+            ],
+            "error": null,
+            "confirmation": {
+              "original_reason": "no_match",
+              "search_name": "Livraria Lello"
+            }
+          },
+          {
+            "place_name": "Torre dos Clérigos",
+            "claim_ids": [
+              "claim-3"
+            ],
+            "status": "resolved",
+            "reason": "manually_confirmed",
+            "place": {
+              "provider": "nominatim",
+              "provider_id": "way/247168260",
+              "name": "Clérigos Tower",
+              "display_name": "Clérigos Tower, Rua da Assunção, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-546, Portugal",
+              "lat": 41.1456547,
+              "lon": -8.6146275,
+              "areas": [
+                "Historic Zone of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "man_made:tower",
+              "website": "https://www.torredosclerigos.pt/"
+            },
+            "candidates": [
+              {
+                "provider": "nominatim",
+                "provider_id": "way/247168260",
+                "name": "Clérigos Tower",
+                "display_name": "Clérigos Tower, Rua da Assunção, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-546, Portugal",
+                "lat": 41.1456547,
+                "lon": -8.6146275,
+                "areas": [
+                  "Historic Zone of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "man_made:tower",
+                "website": "https://www.torredosclerigos.pt/"
+              }
+            ],
+            "error": null,
+            "confirmation": {
+              "original_reason": "no_match",
+              "search_name": null
+            }
+          },
+          {
+            "place_name": "Majestic Café",
+            "claim_ids": [
+              "claim-4",
+              "claim-5"
+            ],
+            "status": "resolved",
+            "reason": "manually_confirmed",
+            "place": {
+              "provider": "nominatim",
+              "provider_id": "node/12453652303",
+              "name": "Café Majestic",
+              "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+              "lat": 41.1471681,
+              "lon": -8.6066405,
+              "areas": [
+                "Historic Centre of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "amenity:cafe",
+              "website": "www.cafemajestic.com"
+            },
+            "candidates": [
+              {
+                "provider": "nominatim",
+                "provider_id": "node/12453652303",
+                "name": "Café Majestic",
+                "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+                "lat": 41.1471681,
+                "lon": -8.6066405,
+                "areas": [
+                  "Historic Centre of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "amenity:cafe",
+                "website": "www.cafemajestic.com"
+              },
+              {
+                "provider": "nominatim",
+                "provider_id": "way/365042798",
+                "name": "Café Majestic",
+                "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+                "lat": 41.1471629,
+                "lon": -8.6065817,
+                "areas": [
+                  "Historic Centre of Porto",
+                  "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                  "Porto",
+                  "Portugal"
+                ],
+                "category": "building:yes",
+                "website": null
+              }
+            ],
+            "error": null,
+            "confirmation": {
+              "original_reason": "no_match",
+              "search_name": null
+            }
+          }
+        ],
+        "attribution": "Place data © OpenStreetMap contributors, ODbL 1.0"
+      },
+      "pages": [
+        {
+          "status": "fetched",
+          "reason": null,
+          "error": null,
+          "requested_url": "https://www.livrarialello.pt/",
+          "final_url": "https://livrarialello.pt/",
+          "http_status": 200,
+          "title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+          "text": "Comprar Bilhete\nCada bilhete abre uma nova porta — a desta livraria centenária e a uma nova história. Visite a Livraria Lello e desconte o valor do bilhete num livro.\nA visita à Manifesto Library está incluída no ticket-voucher da Livraria Lello.\nLivraria Lello\naberto diariamente, 09:00 – 19:30\nLivraria Lello\naberto diariamente, 09:00 - 19:30",
+          "text_truncated": false,
+          "fetched_at": "2026-11-26T13:57:27.425253Z",
+          "from_cache": false,
+          "place_name": "Lello Bookshop",
+          "place_id": "nominatim:node/12514092225",
+          "claim_ids": [
+            "claim-1",
+            "claim-2"
+          ],
+          "source_type": "official_website",
+          "website": "https://www.livrarialello.pt/"
+        },
+        {
+          "status": "fetched",
+          "reason": null,
+          "error": null,
+          "requested_url": "https://www.torredosclerigos.pt/",
+          "final_url": "https://www.torredosclerigos.pt/",
+          "http_status": 200,
+          "title": "Clérigos - Clérigos Tower",
+          "text": "Horários\nTodos os dias\n09h00 às 19h00",
+          "text_truncated": false,
+          "fetched_at": "2026-11-26T13:57:27.918137Z",
+          "from_cache": false,
+          "place_name": "Torre dos Clérigos",
+          "place_id": "nominatim:way/247168260",
+          "claim_ids": [
+            "claim-3"
+          ],
+          "source_type": "official_website",
+          "website": "https://www.torredosclerigos.pt/"
+        },
+        {
+          "status": "fetched",
+          "reason": null,
+          "error": null,
+          "requested_url": "https://www.cafemajestic.com/",
+          "final_url": "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx",
+          "http_status": 200,
+          "title": "Majestic Café",
+          "text": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★",
+          "text_truncated": false,
+          "fetched_at": "2026-11-26T13:57:28.881065Z",
+          "from_cache": false,
+          "place_name": "Majestic Café",
+          "place_id": "nominatim:node/12453652303",
+          "claim_ids": [
+            "claim-4",
+            "claim-5"
+          ],
+          "source_type": "official_website",
+          "website": "www.cafemajestic.com"
+        }
+      ]
+    },
+    "claims": [
+      {
+        "claim_id": "claim-1",
+        "place_name": "Lello Bookshop",
+        "status": "found",
+        "reason": null,
+        "error": null,
+        "source_type": "official_website",
+        "source_url": "https://livrarialello.pt/",
+        "fetched_at": "2026-11-26T13:57:27.425253Z",
+        "evidence": [
+          {
+            "id": "claim-1-ev-1",
+            "claim_id": "claim-1",
+            "source_url": "https://livrarialello.pt/",
+            "source_title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+            "content_excerpt": "Comprar Bilhete",
+            "retrieved_at": "2026-11-26T13:57:27.425253Z"
+          },
+          {
+            "id": "claim-1-ev-2",
+            "claim_id": "claim-1",
+            "source_url": "https://livrarialello.pt/",
+            "source_title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+            "content_excerpt": "Cada bilhete abre uma nova porta — a desta livraria centenária e a uma nova história. Visite a Livraria Lello e desconte o valor do bilhete num livro.",
+            "retrieved_at": "2026-11-26T13:57:27.425253Z"
+          },
+          {
+            "id": "claim-1-ev-3",
+            "claim_id": "claim-1",
+            "source_url": "https://livrarialello.pt/",
+            "source_title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+            "content_excerpt": "A visita à Manifesto Library está incluída no ticket-voucher da Livraria Lello.",
+            "retrieved_at": "2026-11-26T13:57:27.425253Z"
+          }
+        ]
+      },
+      {
+        "claim_id": "claim-2",
+        "place_name": "Lello Bookshop",
+        "status": "found",
+        "reason": null,
+        "error": null,
+        "source_type": "official_website",
+        "source_url": "https://livrarialello.pt/",
+        "fetched_at": "2026-11-26T13:57:27.425253Z",
+        "evidence": [
+          {
+            "id": "claim-2-ev-1",
+            "claim_id": "claim-2",
+            "source_url": "https://livrarialello.pt/",
+            "source_title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+            "content_excerpt": "Livraria Lello\naberto diariamente, 09:00 – 19:30",
+            "retrieved_at": "2026-11-26T13:57:27.425253Z"
+          },
+          {
+            "id": "claim-2-ev-2",
+            "claim_id": "claim-2",
+            "source_url": "https://livrarialello.pt/",
+            "source_title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+            "content_excerpt": "Livraria Lello\naberto diariamente, 09:00 - 19:30",
+            "retrieved_at": "2026-11-26T13:57:27.425253Z"
+          }
+        ]
+      },
+      {
+        "claim_id": "claim-3",
+        "place_name": "Torre dos Clérigos",
+        "status": "found",
+        "reason": null,
+        "error": null,
+        "source_type": "official_website",
+        "source_url": "https://www.torredosclerigos.pt/",
+        "fetched_at": "2026-11-26T13:57:27.918137Z",
+        "evidence": [
+          {
+            "id": "claim-3-ev-1",
+            "claim_id": "claim-3",
+            "source_url": "https://www.torredosclerigos.pt/",
+            "source_title": "Clérigos - Clérigos Tower",
+            "content_excerpt": "Horários\nTodos os dias\n09h00 às 19h00",
+            "retrieved_at": "2026-11-26T13:57:27.918137Z"
+          }
+        ]
+      },
+      {
+        "claim_id": "claim-4",
+        "place_name": "Majestic Café",
+        "status": "none_found",
+        "reason": null,
+        "error": null,
+        "source_type": "official_website",
+        "source_url": "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx",
+        "fetched_at": "2026-11-26T13:57:28.881065Z",
+        "evidence": []
+      },
+      {
+        "claim_id": "claim-5",
+        "place_name": "Majestic Café",
+        "status": "found",
+        "reason": null,
+        "error": null,
+        "source_type": "official_website",
+        "source_url": "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx",
+        "fetched_at": "2026-11-26T13:57:28.881065Z",
+        "evidence": [
+          {
+            "id": "claim-5-ev-1",
+            "claim_id": "claim-5",
+            "source_url": "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx",
+            "source_title": "Majestic Café",
+            "content_excerpt": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★",
+            "retrieved_at": "2026-11-26T13:57:28.881065Z"
+          }
+        ]
+      }
+    ],
+    "issues": []
+  },
+  "claims": [
+    {
+      "claim_id": "claim-1",
+      "place_name": "Lello Bookshop",
+      "status": "completed",
+      "verdict": "insufficient_evidence",
+      "reason": null,
+      "explanation": "The evidence mentions buying a ticket and that a ticket-voucher exists, but it does not state that entry requires a ticket or that it must be bought online in advance.",
+      "evidence_ids": [
+        "claim-1-ev-1",
+        "claim-1-ev-2",
+        "claim-1-ev-3"
+      ],
+      "source_urls": [
+        "https://livrarialello.pt/"
+      ],
+      "evidence_status": "found",
+      "evidence_reason": null,
+      "error": null,
+      "rejected_output": null
+    },
+    {
+      "claim_id": "claim-2",
+      "place_name": "Lello Bookshop",
+      "status": "completed",
+      "verdict": "supported",
+      "reason": null,
+      "explanation": "The evidence states the bookshop is open daily from 09:00, which matches opening at 9am every day.",
+      "evidence_ids": [
+        "claim-2-ev-1",
+        "claim-2-ev-2"
+      ],
+      "source_urls": [
+        "https://livrarialello.pt/"
+      ],
+      "evidence_status": "found",
+      "evidence_reason": null,
+      "error": null,
+      "rejected_output": null
+    },
+    {
+      "claim_id": "claim-3",
+      "place_name": "Torre dos Clérigos",
+      "status": "completed",
+      "verdict": "supported",
+      "reason": null,
+      "explanation": "The official site states the tower is open every day from 09h00 to 19h00, matching the claim's daily 9am to 7pm hours.",
+      "evidence_ids": [
+        "claim-3-ev-1"
+      ],
+      "source_urls": [
+        "https://www.torredosclerigos.pt/"
+      ],
+      "evidence_status": "found",
+      "evidence_reason": null,
+      "error": null,
+      "rejected_output": null
+    },
+    {
+      "claim_id": "claim-4",
+      "place_name": "Majestic Café",
+      "status": "completed",
+      "verdict": "insufficient_evidence",
+      "reason": "no_evidence_found",
+      "explanation": "No relevant passage was found on the official page that was checked, so the claim can be neither supported nor contradicted.",
+      "evidence_ids": [],
+      "source_urls": [],
+      "evidence_status": "none_found",
+      "evidence_reason": null,
+      "error": null,
+      "rejected_output": null
+    },
+    {
+      "claim_id": "claim-5",
+      "place_name": "Majestic Café",
+      "status": "completed",
+      "verdict": "supported",
+      "reason": null,
+      "explanation": "The evidence states the café is open Monday to Saturday, which implies it is not open on Sunday; this inference assumes the listed days are the complete opening schedule.",
+      "evidence_ids": [
+        "claim-5-ev-1"
+      ],
+      "source_urls": [
+        "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx"
+      ],
+      "evidence_status": "found",
+      "evidence_reason": null,
+      "error": null,
+      "rejected_output": null
+    }
+  ]
+}

@@ -67,6 +67,8 @@ backend/
     verification_prompt.py  # M4: versioned verification prompt
     verification.py       # M4: verdict schemas, validation, cache
     verification_cli.py   # M4: `roamly-verify` command
+    report.py             # M5.1: deterministic Markdown report from a verification file
+    report_cli.py         # M5.1: `roamly-report` command
     evaluation/
       dataset.py          # Load and validate labelled datasets (read-only)
       runner.py           # Run the extraction pipeline over every case
@@ -204,6 +206,16 @@ M4 judges each claim against the evidence that M3.2 extracted for that claim. It
 - **Cache.** `VerificationCache` (`.roamly_cache/verification/`) stores the raw `LLMVerification`, keyed by the prompt version and text, response schema, model settings, and the hash of the full user prompt (claim, scope, evidence ids, URLs, and excerpts). Only output that passed validation is stored; LLM errors and rejected output are not, so re-running retries them. Validation runs again on every hit. No TTL: the verdict depends only on the inputs in the key, and new evidence produces a new key. `--no-cache` bypasses it.
 - **Not implemented:** visit-date and holiday rules (AC-12), `Potentially Outdated`, aggregation across several sources, and confidence scores.
 
+### Verification report (Implemented, M5.1)
+
+`report.py` turns a saved `VerificationFile` into a Markdown report (`render_report`, with `summarize` for the counts). It is deterministic: no LLM call, no network access, and no new judgement; the M4 verdicts and explanations are shown unchanged.
+
+- **Display labels only:** `supported` → Supported, `contradicted` → Contradicted, `insufficient_evidence` → Unable to Verify, status `not_verified` → Not Verified, status `failed` → Verification Failed. "Checks completed" counts only claims with a verdict.
+- **Content:** header (destination, report generation time, and the range of website retrieval times, all in UTC), a summary table with the three non-verdict categories explained, one section per claim in the saved order (the guide's original excerpt, the normalized statement when it differs, scope, label, M4 explanation, the cited excerpts verbatim with their own source URL and retrieval time, then excerpts found but not cited), the exact upstream reason for Not Verified, a fixed, non-technical message for Verification Failed (one for LLM call errors, one for rejected LLM output; the raw error stays only in the verification file), the checked page for claims without evidence, fixed limitations, and the OpenStreetMap attribution.
+- **Untrusted text** (claims, excerpts, titles, explanations, errors) is escaped: inline markup characters are backslash-escaped, single-line fields are flattened, excerpts become blockquotes with block markers at line starts escaped, and control characters are removed. Only `http`/`https` URLs with a host become links; characters that could end a link target are percent-encoded. Other URLs are shown as escaped text.
+- **Input checks:** every result must have its claim and evidence record, and every cited id must exist; otherwise the report is refused.
+- `roamly-report FILE [--output report.md] [--overwrite]` prints the report, or saves it (UTF-8, atomic, never replacing a file without `--overwrite`) and prints the counts. It needs no API key.
+
 ## 9. Security (URL fetching implemented in M3.1; the rest planned)
 
 - **URL fetching (NFR-03):** HTTP(S) only; block private, loopback, and link-local addresses, including after redirects; cap response size and time. Access restrictions are never bypassed. Implemented in `web_fetch.py`: only http/https on default ports and without credentials; `localhost` and every address that is not global (private, loopback, link-local, shared, reserved, multicast, IPv4-mapped) are refused, for the first URL and for each redirect hop, which is followed manually (at most 5); responses are limited to 2 MB and 30 seconds. robots.txt (RFC 9309) is checked for every origin before each request, including redirect hops; see M3.1 below.
@@ -262,6 +274,7 @@ Fake clients by default in tests, an on-disk response cache, at most three verif
 | D-018 | 2026-11-26 | Respect robots.txt with a minimal RFC 9309 matcher, conservatively (unretrievable robots.txt blocks the origin); make the fetch User-Agent configurable (`ROAMLY_FETCH_USER_AGENT`); do not fix DNS rebinding yet but document it as a residual SSRF risk with usage limits | Site owners' crawl rules are honoured without a crawler framework; the standard-library parser ignores wildcards, which could fetch disallowed pages; a rebinding fix needs private httpx internals or a custom transport, so it waits for an explicit decision |
 | D-019 | 2026-11-26 | Extract evidence with one LLM call per page (all its claims), validate excerpts deterministically against the page text, keep `domain.Evidence` unchanged and wrap it in a per-claim `ClaimEvidence` status, and cache raw LLM output per prompt hash | Fewer calls than one per claim; cross-language selection needs the LLM, but only verbatim page spans are accepted, so translations or invented text cannot become evidence; per-claim statuses keep "nothing found" separate from "LLM failed" and "no page"; validation changes apply to cached output |
 | D-020 | 2026-11-29 | Verify each claim with one LLM call over only its own M3.2 evidence; three verdicts (`supported`, `contradicted`, `insufficient_evidence`) separate from a process status (`completed`, `not_verified`, `failed`); claims without evidence never reach the LLM; any invalid reference rejects the whole output; cache only validated output | Per-claim calls make it impossible to mix evidence between claims; keeping status and verdict apart stops "could not check" from looking like a fact; a partly invalid answer is not trustworthy, so it is reported, not repaired; `domain.Verdict` is left unchanged until the four-verdict report of the requirements is designed (M5) |
+| D-021 | 2026-11-29 | Generate the user report deterministically from the saved verification file, with display labels mapped from M4 results (`insufficient_evidence` shown as Unable to Verify; `not_verified` and `failed` shown separately and not counted as completed); no `Potentially Outdated` | The report must not re-judge claims; keeping "could not check" and "check failed" apart from "not enough evidence" keeps the report honest; requirements labels are used for display without changing the M4 schema |
 
 ## 13. Open questions
 

@@ -18,6 +18,7 @@ roamly-confirm = "roamly.places_confirm:main"
 roamly-fetch = "roamly.web_fetch_cli:main"
 roamly-extract-evidence = "roamly.evidence_cli:main"
 roamly-verify = "roamly.verification_cli:main"
+roamly-report = "roamly.report_cli:main"
 
 [build-system]
 requires = ["hatchling"]
