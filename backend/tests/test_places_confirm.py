@@ -200,8 +200,139 @@ def test_number_without_candidates_is_invalid(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "No candidates. Use s to search another name." in out
+    assert "No candidates found.\n  Tip: Try a local name" in out
+    assert "Use s to search another name." in out
     assert "Invalid choice: '1'" in out
+
+
+# --- Why a place was not matched ---------------------------------------------
+
+
+def sections(out: str) -> list[str]:
+    """The output of each place question, split at the "[n/m]" headers (the summary
+    printed after saving is left out)."""
+    return out.split("\nDestination:")[0].split("\n[")[1:]
+
+
+def write_places(tmp_path: Path, resolutions: list[PlaceResolution]) -> Path:
+    data = make_file().model_copy(update={"resolutions": resolutions})
+    path = tmp_path / "places.json"
+    path.write_text(data.model_dump_json(indent=2), encoding="utf-8")
+    return path
+
+
+def test_no_candidates_and_no_exact_match_are_told_apart(
+    places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _, _ = run(places_file, ["k", "k", "k"])
+
+    lello, tower, cafe = sections(capsys.readouterr().out)
+    assert code == 0
+    assert lello.startswith("1/3] Lello Bookshop (unresolved: no_match")  # status unchanged
+    assert "  No candidates found.\n" in lello
+    assert "  Tip: Try a local name, an alternative spelling, or a shorter name." in lello
+    assert "No exact name match" not in lello
+    for section in (tower, cafe):
+        assert "  No exact name match. Review the candidates below.\n" in section
+        assert "No candidates found." not in section
+        assert "Tip:" not in section
+    assert "1) Clérigos Tower" in tower
+
+
+def test_exact_name_match_has_no_explanation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    same_name = [candidate("Majestic Café", "node/1"), candidate("Majestic Café", "way/2")]
+    path = write_places(
+        tmp_path,
+        [
+            resolution(
+                "Majestic Café",
+                ["claim-4"],
+                status="ambiguous",
+                reason="multiple_matches",
+                candidates=same_name,
+            )
+        ],
+    )
+
+    run(path, ["k"])
+
+    out = capsys.readouterr().out
+    assert "No exact name match" not in out
+    assert "No candidates found." not in out
+    assert "1) Majestic Café" in out
+
+
+def test_new_search_results_are_compared_with_the_searched_name(
+    places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results = {"Livraria Lello": [LELLO], "Torre": [TOWER]}
+
+    run(places_file, ["s", "Livraria Lello", "k", "s", "Torre", "k", "k"], results)
+
+    lello, tower, _ = sections(capsys.readouterr().out)
+    after_search = lello.split("1) Livraria Lello")[0].split("No candidates found.")[-1]
+    assert "No exact name match" not in after_search  # "Livraria Lello" matches exactly
+    assert tower.count("No exact name match") == 2  # before and after searching "Torre"
+
+
+def test_empty_search_result_shows_the_tip(
+    places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(places_file, ["k", "s", "Nowhere", "k", "k"])
+
+    tower = sections(capsys.readouterr().out)[1]
+    assert "No candidates found for 'Nowhere'.\nTip: Try a local name" in tower
+
+
+@pytest.mark.parametrize("name", ["Lello Bookshop", "  the lello   BOOKSHOP "])
+def test_repeating_the_same_search_is_pointed_out(
+    name: str, places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, factory, _ = run(places_file, ["s", name, "k", "k", "k"])
+
+    lello = sections(capsys.readouterr().out)[0]
+    assert code == 0
+    assert "This name was already searched, so the cached result will be shown again." in lello
+    assert "Try a different name." in lello
+    # The search still runs as before (a cache hit for Nominatim, no new request).
+    assert factory.search.calls == [(name.strip(), PORTO)]
+
+
+def test_repeating_a_manual_search_is_pointed_out(
+    places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(places_file, ["s", "Livraria", "s", "livraria", "k", "k", "k"])
+
+    lello = sections(capsys.readouterr().out)[0]
+    assert lello.count("This name was already searched") == 1
+    assert lello.index("for 'Livraria'") < lello.index("This name was already searched")
+
+
+def test_new_name_has_no_repeat_hint(places_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run(places_file, ["s", "Livraria Lello", "k", "k", "k"], {"Livraria Lello": [LELLO]})
+
+    assert "already searched" not in capsys.readouterr().out
+
+
+def test_no_repeat_hint_without_the_cache(
+    places_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(places_file, ["s", "Lello Bookshop", "k", "k", "k"], extra=["--no-cache"])
+
+    assert "already searched" not in capsys.readouterr().out
+
+
+def test_no_repeat_hint_after_a_failed_lookup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = resolution("Lello Bookshop", ["claim-1"], reason="lookup_failed", error="timeout")
+    path = write_places(tmp_path, [failed])
+
+    run(path, ["s", "Lello Bookshop", "k"])
+
+    assert "already searched" not in capsys.readouterr().out
 
 
 # --- Searching ----------------------------------------------------------------

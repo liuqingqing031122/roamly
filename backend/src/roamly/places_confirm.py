@@ -25,6 +25,7 @@ from roamly.places import (
     PlaceSearchError,
     confirm_resolution,
     destination_parts,
+    normalize_name,
 )
 from roamly.places_cli import (
     PlaceResolutionFile,
@@ -39,6 +40,13 @@ EXIT_ERROR = 1
 EXIT_CANCELLED = 3
 
 MENU = "Choose a number, s = search another name, k = skip, q = quit without saving: "
+NO_CANDIDATES = "No candidates found."
+NO_EXACT_MATCH = "No exact name match. Review the candidates below."
+SEARCH_TIP = "Tip: Try a local name, an alternative spelling, or a shorter name."
+REPEATED_SEARCH = (
+    "This name was already searched, so the cached result will be shown again. "
+    "Try a different name."
+)
 
 
 class Cancelled(Exception):
@@ -53,8 +61,12 @@ class Session:
         destination: str | None,
         search_factory: Callable[[], PlaceSearch],
         input_fn: Callable[[str], str] = input,
+        *,
+        cached: bool = True,
     ) -> None:
         self.destination = destination
+        # Whether searches go through the place cache (only used for the repeat hint).
+        self.cached = cached
         self.parts = destination_parts(destination)
         self._search_factory = search_factory
         self._search: PlaceSearch | None = None
@@ -83,10 +95,15 @@ class Session:
         """Ask about one place; returns it confirmed, or unchanged if skipped."""
         candidates = resolution.candidates
         search_name: str | None = None
+        # The name the shown candidates were searched for.
+        shown_for = resolution.place_name
+        # Names whose result is already known: the automatic lookup (unless it failed,
+        # in which case nothing was cached) and every successful search here.
+        searched = set() if resolution.reason == "lookup_failed" else {normalize_name(shown_for)}
         show = True
         while True:
             if show:
-                self._show(candidates)
+                self._show(candidates, shown_for)
                 show = False
             choice = self.ask(MENU).casefold()
             if choice == "q":
@@ -98,13 +115,17 @@ class Session:
                 name = self.ask("Search name (empty to go back): ")
                 if not name:
                     continue
+                if self.cached and normalize_name(name) in searched:
+                    print(REPEATED_SEARCH)
                 found = self.search(name)
                 if found is None:
                     continue
+                searched.add(normalize_name(name))
                 if not found:
                     print(f"No candidates found for {name!r}.")
+                    print(SEARCH_TIP)
                     continue
-                candidates, search_name, show = found, name, True
+                candidates, search_name, shown_for, show = found, name, name, True
                 continue
             if choice.isdigit() and 1 <= int(choice) <= len(candidates):
                 chosen = candidates[int(choice) - 1]
@@ -117,11 +138,43 @@ class Session:
                 continue
             print(f"Invalid choice: {choice!r}")
 
-    def _show(self, candidates: list[PlaceCandidate]) -> None:
+    def _show(self, candidates: list[PlaceCandidate], searched_name: str) -> None:
         if not candidates:
-            print("  No candidates. Use s to search another name.")
+            print(f"  {NO_CANDIDATES}")
+            print(f"  {SEARCH_TIP}")
+            print("  Use s to search another name.")
+            return
+        wanted = normalize_name(searched_name)
+        if not any(normalize_name(c.name) == wanted for c in candidates):
+            print(f"  {NO_EXACT_MATCH}")
         for number, candidate in enumerate(candidates, start=1):
             print("\n".join(format_candidate(candidate, f"{number})", self.parts)))
+
+
+def pending_places(data: PlaceResolutionFile) -> list[PlaceResolution]:
+    """The places a person still has to confirm (ambiguous or unresolved)."""
+    return [r for r in data.resolutions if r.status != "resolved"]
+
+
+def confirm_places(data: PlaceResolutionFile, session: Session) -> PlaceResolutionFile:
+    """Ask about every place that is not resolved, in order; returns the updated file.
+
+    Automatically resolved places are not shown and stay unchanged; a skipped place
+    stays as it was. Raises `Cancelled` (or `KeyboardInterrupt`) when the person quits.
+    """
+    pending = [i for i, r in enumerate(data.resolutions) if r.status != "resolved"]
+    resolutions = list(data.resolutions)
+    for count, index in enumerate(pending, start=1):
+        resolution = resolutions[index]
+        print(
+            f"\n[{count}/{len(pending)}] {resolution.place_name} "
+            f"({resolution.status}: {resolution.reason}; "
+            f"claims: {', '.join(resolution.claim_ids)})"
+        )
+        resolutions[index] = session.review(resolution)
+    result = data.model_copy(update={"resolutions": resolutions})
+    # Validate the whole file again before it is used or written.
+    return PlaceResolutionFile.model_validate(result.model_dump())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -168,32 +221,25 @@ def main(
         if output.exists() and not args.overwrite:
             raise CLIError(f"Output file already exists: {output} (use --overwrite)")
 
-        pending = [i for i, r in enumerate(data.resolutions) if r.status != "resolved"]
-        if not pending:
+        if not pending_places(data):
             print("Every place is already resolved; nothing to confirm.")
             return 0
 
         cache_dir = None if args.no_cache else args.cache_dir
-        session = Session(data.destination, lambda: search_factory(cache_dir), input_fn)
-        resolutions = list(data.resolutions)
+        session = Session(
+            data.destination,
+            lambda: search_factory(cache_dir),
+            input_fn,
+            cached=cache_dir is not None,
+        )
         try:
-            for count, index in enumerate(pending, start=1):
-                resolution = resolutions[index]
-                print(
-                    f"\n[{count}/{len(pending)}] {resolution.place_name} "
-                    f"({resolution.status}: {resolution.reason}; "
-                    f"claims: {', '.join(resolution.claim_ids)})"
-                )
-                resolutions[index] = session.review(resolution)
+            result = confirm_places(data, session)
             if replaces_input and not session.confirm(f"\nReplace the input file {output}?"):
                 raise Cancelled
         except (Cancelled, KeyboardInterrupt):
             print("\nCancelled; nothing saved.")
             return EXIT_CANCELLED
 
-        result = data.model_copy(update={"resolutions": resolutions})
-        # Validate the whole file again before writing it.
-        result = PlaceResolutionFile.model_validate(result.model_dump())
         try:
             write_json_file(output, result.model_dump_json(indent=2), overwrite=args.overwrite)
         except FileExistsError as exc:

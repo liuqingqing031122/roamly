@@ -72,7 +72,15 @@ uv sync
 uv run pytest
 ```
 
-The current command-line flow covers claim extraction, place resolution, official-website evidence, and verification; the result can be written as a Markdown report; there is no UI yet.
+The whole flow runs with one command (needs `ROAMLY_LLM_API_KEY`, `ROAMLY_NOMINATIM_USER_AGENT`, and an interactive terminal for place confirmation):
+
+```bash
+uv run roamly-run tests/fixtures/porto_guide.txt --destination "Porto, Portugal" --run-dir .roamly_runs/porto-demo
+```
+
+Every step's result is saved in the run directory (`extraction.json`, `places.json`, `places.confirmed.json`, `pages.json`, `evidence.json`, `verification.json`, `report.md`, plus `guide.txt` and `run.json`). If the run stops, for example when place confirmation is cancelled, continue it with the same command plus `--resume`; saved steps are reused only if they still match the guide, the destination, each other, and the configured LLM model (`ROAMLY_LLM_MODEL`). There is no UI yet.
+
+The steps can also be run one by one:
 
 1. Extract claims (calls the LLM; set `ROAMLY_LLM_API_KEY`, never commit it). The result is printed as JSON; local run outputs go to the git-ignored `.roamly_runs/`:
 
@@ -98,6 +106,8 @@ The current command-line flow covers claim extraction, place resolution, officia
    ```
 
    Manually confirmed places are `resolved` with reason `manually_confirmed`.
+
+   `unresolved` does not always mean nothing was found: automatic matching needs the exact name, so a place listed under another name or language (for example "Clérigos Tower" for "Torre dos Clérigos") is shown with "No exact name match. Review the candidates below." When there are no candidates at all, try a local name, an alternative spelling, or a shorter name. Searching the same name again shows the same cached result.
 
 4. Fetch the official website (home page only) of each resolved place. robots.txt is respected; set `ROAMLY_FETCH_USER_AGENT` to identify yourself (default `Roamly/0.1 ...`). A fetched page is raw material for evidence, not a verified claim:
 

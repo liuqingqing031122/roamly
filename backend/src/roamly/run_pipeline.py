@@ -1,0 +1,635 @@
+"""End-to-end run: guide text to Markdown report, with files in one run directory (M5.2).
+
+The steps call the existing stage functions unchanged:
+
+1. extract claims (M1)          -> extraction.json
+2. resolve places (M2)          -> places.json
+3. confirm places (M2, person)  -> places.confirmed.json
+4. fetch official websites (M3) -> pages.json
+5. extract evidence (M3.2)      -> evidence.json
+6. verify claims (M4)           -> verification.json
+7. write the report (M5.1)      -> report.md
+
+The run directory also holds `guide.txt` (an exact copy of the guide) and `run.json`
+(the guide's SHA-256 and the destination). Every stage file embeds its upstream data,
+so claim ids link the guide excerpts, evidence, verdicts, and report.
+
+Resume is conservative. The guide and destination must match `run.json`. A stage file
+that exists is reused only if it loads, embeds exactly the upstream file it was built
+from, and was made with the current prompt version; otherwise resuming is refused. A
+missing file is computed again, and so is every later stage. The report is always
+written again.
+
+Place confirmation needs a person: places that are not resolved are never fetched,
+and without an interactive terminal the run stops before fetching.
+"""
+
+import hashlib
+import os
+import re
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, TypeVar
+
+from pydantic import AwareDatetime, BaseModel, ValidationError
+
+from roamly.cli import PROVIDER_ENV, CLIError, read_source_text
+from roamly.evaluation.predictions import write_json_file
+from roamly.evidence import DEFAULT_CACHE_DIR as EVIDENCE_CACHE_DIR
+from roamly.evidence import EvidenceCache, extract_evidence
+from roamly.evidence_cli import EvidenceFile
+from roamly.evidence_prompt import EVIDENCE_PROMPT_VERSION
+from roamly.extraction import ExtractionResult, find_excerpt
+from roamly.extraction_cache import ExtractionCache
+from roamly.llm import LLMAPIError, LLMError
+from roamly.llm.deepseek import DEFAULT_MODEL, MODEL_ENV, DeepSeekClient
+from roamly.pipeline import extract_claims
+from roamly.places import PlaceSearch, resolve_places
+from roamly.places_cli import PlaceResolutionFile
+from roamly.places_confirm import Cancelled, Session, confirm_places, pending_places
+from roamly.places_nominatim import DEFAULT_CACHE_DIR as PLACES_CACHE_DIR
+from roamly.report import ReportError, render_report
+from roamly.verification import DEFAULT_CACHE_DIR as VERIFICATION_CACHE_DIR
+from roamly.verification import VerificationCache, verify_claims
+from roamly.verification_cli import VerificationFile
+from roamly.verification_prompt import VERIFICATION_PROMPT_VERSION
+from roamly.web_fetch import DEFAULT_CACHE_DIR as PAGES_CACHE_DIR
+from roamly.web_fetch import WebsiteFetcher, fetch_official_websites
+from roamly.web_fetch_cli import SourcePageFile
+
+EXTRACTION_CACHE_DIR = Path(".roamly_cache/extractions")  # as in `roamly-extract`
+DEFAULT_RUNS_DIR = Path(".roamly_runs")
+RUN_FORMAT_VERSION = 1
+
+MANIFEST_FILE = "run.json"
+GUIDE_FILE = "guide.txt"
+EXTRACTION_FILE = "extraction.json"
+PLACES_FILE = "places.json"
+CONFIRMED_FILE = "places.confirmed.json"
+PAGES_FILE = "pages.json"
+EVIDENCE_FILE = "evidence.json"
+VERIFICATION_FILE = "verification.json"
+REPORT_FILE = "report.md"
+
+STEPS = (
+    "Extracting claims",
+    "Resolving places",
+    "Confirming places",
+    "Fetching official websites",
+    "Extracting evidence",
+    "Verifying claims",
+    "Generating report",
+)
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+_RESUME_ADVICE = (
+    "Delete it and the files of the later steps to compute them again, or start a new run"
+)
+
+
+class LLMIdentity(BaseModel):
+    """The LLM a person configures: provider and model (no other settings, no key)."""
+
+    provider: str
+    model: str
+
+    def __str__(self) -> str:
+        return f"{self.provider}/{self.model}"
+
+
+class RunManifest(BaseModel):
+    """`run.json`: the inputs a run directory belongs to."""
+
+    format_version: Literal[1] = RUN_FORMAT_VERSION
+    created_at: AwareDatetime
+    guide_name: str  # the file name the guide was read from
+    guide_sha256: str
+    destination: str
+    # The LLM that made extraction.json, recorded after step 1 succeeds. Evidence and
+    # verification files record their own `model_settings`. None in run.json files
+    # written before this field existed.
+    extraction_llm: LLMIdentity | None = None
+
+
+def configured_llm_from_env() -> LLMIdentity:
+    """The LLM the environment configures, read like `create_client_from_env` but
+    without needing an API key."""
+    return LLMIdentity(
+        provider=os.environ.get(PROVIDER_ENV) or "deepseek",
+        model=os.environ.get(MODEL_ENV) or DEFAULT_MODEL,
+    )
+
+
+class RunError(Exception):
+    """The run cannot start or resume; nothing was changed by the failed check."""
+
+
+class StageError(RunError):
+    """A step failed; files written by earlier steps are kept."""
+
+    def __init__(self, step: int, message: str) -> None:
+        super().__init__(f"Step {step}/{len(STEPS)} ({STEPS[step - 1].lower()}) failed: {message}")
+        self.step = step
+
+
+class ConfirmationRequired(RunError):
+    """Places need a person's confirmation, but there is no interactive terminal."""
+
+
+class ConfirmationCancelled(RunError):
+    """The person quit the place confirmation."""
+
+
+@dataclass
+class Services:
+    """External dependencies, replaceable in tests. Created only when a step needs them."""
+
+    client_factory: Callable[[], DeepSeekClient]
+    search_factory: Callable[[Path | None], PlaceSearch]
+    fetcher_factory: Callable[[Path | None, bool], WebsiteFetcher]
+    input_fn: Callable[[str], str] = input
+    interactive: bool = True
+    # Compared on resume with the LLM recorded for each LLM step; needs no API key.
+    configured_llm: Callable[[], LLMIdentity] = configured_llm_from_env
+
+
+@dataclass
+class RunResult:
+    run_dir: Path
+    report_path: Path
+    verification: VerificationFile
+    reused: list[str] = field(default_factory=list)  # stage files reused by --resume
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def default_run_dir(guide_path: Path, now: datetime) -> Path:
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", guide_path.stem).strip("-") or "guide"
+    return DEFAULT_RUNS_DIR / f"{now.astimezone(UTC):%Y%m%d-%H%M%S}-{slug}"
+
+
+def run_pipeline(
+    guide_path: Path,
+    destination: str,
+    run_dir: Path,
+    services: Services,
+    *,
+    resume: bool = False,
+    use_cache: bool = True,
+    say: Callable[[str], None] = print,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> RunResult:
+    """Run every step and write the report. Raises `RunError` subclasses on failure."""
+    if not destination.strip():
+        raise RunError("A destination is required, e.g. --destination 'Porto, Portugal'")
+    try:
+        guide_text = read_source_text(guide_path)
+    except CLIError as exc:
+        raise RunError(str(exc)) from exc
+    run = _Run(run_dir, services, resume=resume, use_cache=use_cache, say=say)
+    run.prepare(guide_path, guide_text, destination, now())
+    return run.execute(guide_text, destination, now)
+
+
+class _Run:
+    def __init__(
+        self,
+        run_dir: Path,
+        services: Services,
+        *,
+        resume: bool,
+        use_cache: bool,
+        say: Callable[[str], None],
+    ) -> None:
+        self.dir = run_dir
+        self.services = services
+        self.resume = resume
+        self.use_cache = use_cache
+        self.say = say
+        # Once a step is computed again, every later file is replaced.
+        self.recomputing = not resume
+        self.reused: list[str] = []
+        self._client: DeepSeekClient | None = None
+        self._search: PlaceSearch | None = None
+        self._configured: LLMIdentity | None = None
+        self.manifest: RunManifest  # set by prepare()
+
+    # --- Setup ------------------------------------------------------------------
+
+    def prepare(self, guide_path: Path, guide_text: str, destination: str, now: datetime) -> None:
+        digest = sha256_text(guide_text)
+        if not self.resume:
+            if self.dir.exists() and any(self.dir.iterdir()):
+                raise RunError(
+                    f"Run directory is not empty: {self.dir} "
+                    "(use --resume to continue it, or choose another --run-dir)"
+                )
+            manifest = RunManifest(
+                created_at=now,
+                guide_name=guide_path.name,
+                guide_sha256=digest,
+                destination=destination,
+            )
+            self._write_guide(guide_text)
+            self._write(MANIFEST_FILE, manifest.model_dump_json(indent=2), step=None)
+            self.manifest = manifest
+            return
+
+        manifest = self._load(MANIFEST_FILE, RunManifest)
+        if manifest.guide_sha256 != digest:
+            raise RunError(
+                f"Cannot resume: the guide differs from the one this run was made for "
+                f"({manifest.guide_name}). Start a new run."
+            )
+        if manifest.destination != destination:
+            raise RunError(
+                f"Cannot resume: this run was made for destination {manifest.destination!r}, "
+                f"not {destination!r}. Start a new run."
+            )
+        copy = self._read_text(GUIDE_FILE)
+        if copy is None or sha256_text(copy) != digest:
+            raise RunError(f"Cannot resume: {self.dir / GUIDE_FILE} is missing or was changed")
+        self.manifest = manifest
+
+    # --- Steps ------------------------------------------------------------------
+
+    def execute(self, guide_text: str, destination: str, now: Callable[[], datetime]) -> RunResult:
+        extraction = self._step(
+            1,
+            EXTRACTION_FILE,
+            ExtractionResult,
+            check=lambda e: (
+                _check_extraction(e, guide_text)
+                or _check_llm(self.manifest.extraction_llm, self._configured_llm())
+            ),
+            compute=lambda: self._extract(guide_text),
+        )
+        self.say(
+            f"      {len(extraction.claims)} claims ({len(extraction.skipped)} skipped statements)"
+        )
+
+        places = self._step(
+            2,
+            PLACES_FILE,
+            PlaceResolutionFile,
+            check=lambda p: _check_places(p, extraction, destination),
+            compute=lambda: self._resolve(extraction, destination),
+        )
+        counts = Counter(r.status for r in places.resolutions)
+        self.say(
+            f"      {len(places.resolutions)} places ({counts['resolved']} resolved, "
+            f"{counts['ambiguous']} ambiguous, {counts['unresolved']} unresolved)"
+        )
+        if unresolved := [r for r in places.resolutions if r.status == "unresolved"]:
+            # "unresolved" does not mean nothing was found: say how many have candidates.
+            with_candidates = sum(bool(r.candidates) for r in unresolved)
+            self.say(
+                f"      unresolved: {with_candidates} with candidates to review, "
+                f"{len(unresolved) - with_candidates} without candidates"
+            )
+
+        confirmed = self._step(
+            3,
+            CONFIRMED_FILE,
+            PlaceResolutionFile,
+            check=lambda c: _check_confirmation(places, c),
+            compute=lambda: self._confirm(places),
+        )
+        resolved = sum(r.status == "resolved" for r in confirmed.resolutions)
+        self.say(
+            f"      {resolved} of {len(confirmed.resolutions)} places resolved; "
+            "only these are fetched"
+        )
+
+        pages = self._step(
+            4,
+            PAGES_FILE,
+            SourcePageFile,
+            check=lambda p: _check_embedded(p.places, confirmed, CONFIRMED_FILE),
+            compute=lambda: self._fetch(confirmed),
+        )
+        counts = Counter(p.status for p in pages.pages)
+        self.say(
+            f"      {len(pages.pages)} pages ({counts['fetched']} fetched, "
+            f"{counts['skipped']} skipped, {counts['failed']} failed)"
+        )
+
+        evidence = self._step(
+            5,
+            EVIDENCE_FILE,
+            EvidenceFile,
+            check=lambda e: (
+                _check_embedded(e.pages, pages, PAGES_FILE)
+                or _check_prompt(e.prompt_version, EVIDENCE_PROMPT_VERSION)
+                or _check_llm(_recorded_llm(e.model_settings), self._configured_llm())
+            ),
+            compute=lambda: self._extract_evidence(pages),
+        )
+        counts = Counter(c.status for c in evidence.claims)
+        self.say(
+            f"      {counts['found']} found, {counts['none_found']} none found, "
+            f"{counts['page_unavailable']} page unavailable, {counts['failed']} failed"
+        )
+
+        verification = self._step(
+            6,
+            VERIFICATION_FILE,
+            VerificationFile,
+            check=lambda v: (
+                _check_embedded(v.evidence, evidence, EVIDENCE_FILE)
+                or _check_prompt(v.prompt_version, VERIFICATION_PROMPT_VERSION)
+                or _check_llm(_recorded_llm(v.model_settings), self._configured_llm())
+            ),
+            compute=lambda: self._verify(evidence),
+        )
+
+        self._progress(7)
+        try:
+            report = render_report(verification, generated_at=now())
+        except ReportError as exc:
+            raise StageError(7, str(exc)) from exc
+        # The report is derived data and always written again on resume.
+        self._write(REPORT_FILE, report.rstrip("\n"), step=7, overwrite=self.resume)
+        self.say(f"      saved {REPORT_FILE}")
+        return RunResult(self.dir, self.dir / REPORT_FILE, verification, self.reused)
+
+    def _extract(self, guide_text: str) -> ExtractionResult:
+        client = self._llm(1)
+        cache = ExtractionCache(EXTRACTION_CACHE_DIR, client.settings) if self.use_cache else None
+        try:
+            extraction = extract_claims(guide_text, client, cache)
+        except LLMError as exc:
+            raise StageError(1, _llm_message(exc)) from exc
+        recorded = _recorded_llm(client.settings)
+        if recorded is not None:
+            self.manifest = self.manifest.model_copy(update={"extraction_llm": recorded})
+            self._write(
+                MANIFEST_FILE, self.manifest.model_dump_json(indent=2), step=1, overwrite=True
+            )
+        return extraction
+
+    def _resolve(self, extraction: ExtractionResult, destination: str) -> PlaceResolutionFile:
+        resolutions = resolve_places(extraction, destination, self._places(2))
+        return PlaceResolutionFile(
+            destination=destination, extraction=extraction, resolutions=resolutions
+        )
+
+    def _confirm(self, places: PlaceResolutionFile) -> PlaceResolutionFile:
+        pending = pending_places(places)
+        if not pending:
+            self.say("      nothing to confirm")
+            return places
+        if not self.services.interactive:
+            names = ", ".join(r.place_name for r in pending)
+            raise ConfirmationRequired(
+                f"{len(pending)} place(s) need manual confirmation: {names}. "
+                "Run again with --resume in an interactive terminal, or confirm them with "
+                f"`roamly-confirm {self.dir / PLACES_FILE}` and then resume."
+            )
+        session = Session(
+            places.destination,
+            lambda: self._places(3),
+            self.services.input_fn,
+            cached=self.use_cache,
+        )
+        try:
+            return confirm_places(places, session)
+        except (Cancelled, KeyboardInterrupt) as exc:
+            raise ConfirmationCancelled(
+                "Place confirmation cancelled; no report was written. "
+                "Run again with --resume to continue."
+            ) from exc
+
+    def _fetch(self, confirmed: PlaceResolutionFile) -> SourcePageFile:
+        cache_dir = PAGES_CACHE_DIR if self.use_cache else None
+        try:
+            fetcher = self.services.fetcher_factory(cache_dir, False)
+        except (CLIError, ValueError) as exc:
+            raise StageError(4, str(exc)) from exc
+        return SourcePageFile(
+            places=confirmed, pages=fetch_official_websites(confirmed.resolutions, fetcher)
+        )
+
+    def _extract_evidence(self, pages: SourcePageFile) -> EvidenceFile:
+        client = self._llm(5)
+        cache = EvidenceCache(EVIDENCE_CACHE_DIR, client.settings) if self.use_cache else None
+        claims, issues = extract_evidence(
+            pages.places.extraction.claims, pages.pages, client, cache
+        )
+        return EvidenceFile(
+            prompt_version=EVIDENCE_PROMPT_VERSION,
+            model_settings=dict(client.settings),
+            pages=pages,
+            claims=claims,
+            issues=issues,
+        )
+
+    def _verify(self, evidence: EvidenceFile) -> VerificationFile:
+        client = self._llm(6)
+        cache = (
+            VerificationCache(VERIFICATION_CACHE_DIR, client.settings) if self.use_cache else None
+        )
+        try:
+            claims = verify_claims(
+                evidence.pages.places.extraction.claims, evidence.claims, client, cache
+            )
+        except ValueError as exc:
+            raise StageError(6, f"inconsistent evidence: {exc}") from exc
+        return VerificationFile(
+            prompt_version=VERIFICATION_PROMPT_VERSION,
+            model_settings=dict(client.settings),
+            evidence=evidence,
+            claims=claims,
+        )
+
+    # --- Helpers ----------------------------------------------------------------
+
+    def _step(
+        self,
+        step: int,
+        name: str,
+        model: type[ModelT],
+        *,
+        check: Callable[[ModelT], str | None],
+        compute: Callable[[], ModelT],
+    ) -> ModelT:
+        """Reuse a consistent stage file on resume, or compute and save the stage."""
+        self._progress(step)
+        if not self.recomputing:
+            path = self.dir / name
+            if path.exists():
+                try:
+                    loaded = self._load(name, model)
+                except RunError as exc:
+                    raise RunError(f"{exc}. {_RESUME_ADVICE}") from exc
+                if (problem := check(loaded)) is not None:
+                    raise RunError(f"Cannot resume: {path} {problem}. {_RESUME_ADVICE}")
+                self.reused.append(name)
+                self.say(f"      reused {name}")
+                return loaded
+            self.recomputing = True
+        result = compute()
+        self._write(name, result.model_dump_json(indent=2), step=step, overwrite=self.resume)
+        return result
+
+    def _progress(self, step: int) -> None:
+        self.say(f"[{step}/{len(STEPS)}] {STEPS[step - 1]}...")
+
+    def _configured_llm(self) -> LLMIdentity:
+        if self._configured is None:
+            self._configured = self.services.configured_llm()
+        return self._configured
+
+    def _llm(self, step: int) -> DeepSeekClient:
+        if self._client is None:
+            try:
+                self._client = self.services.client_factory()
+            except CLIError as exc:
+                raise StageError(step, str(exc)) from exc
+        return self._client
+
+    def _places(self, step: int) -> PlaceSearch:
+        if self._search is None:
+            cache_dir = PLACES_CACHE_DIR if self.use_cache else None
+            try:
+                self._search = self.services.search_factory(cache_dir)
+            except CLIError as exc:
+                raise StageError(step, str(exc)) from exc
+        return self._search
+
+    def _write(self, name: str, content: str, *, step: int | None, overwrite: bool = False) -> None:
+        path = self.dir / name
+        try:
+            write_json_file(path, content, overwrite=overwrite)
+        except FileExistsError as exc:
+            message = f"{path} already exists"
+            raise (StageError(step, message) if step else RunError(message)) from exc
+        except OSError as exc:
+            message = f"cannot write {path}: {exc.strerror}"
+            raise (StageError(step, message) if step else RunError(message)) from exc
+
+    def _write_guide(self, guide_text: str) -> None:
+        """An exact copy of the guide text as read (the run directory is new or empty)."""
+        path = self.dir / GUIDE_FILE
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x", encoding="utf-8", newline="") as file:
+                file.write(guide_text)
+        except OSError as exc:
+            raise RunError(f"Cannot write {path}: {exc.strerror}") from exc
+
+    def _read_text(self, name: str) -> str | None:
+        try:
+            # newline="" keeps line endings, so the guide copy hashes as written.
+            with (self.dir / name).open(encoding="utf-8", newline="") as file:
+                return file.read()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def _load(self, name: str, model: type[ModelT]) -> ModelT:
+        text = self._read_text(name)
+        if text is None:
+            raise RunError(f"Cannot resume: {self.dir / name} is missing or unreadable")
+        try:
+            return model.model_validate_json(text)
+        except ValidationError as exc:
+            raise RunError(
+                f"Cannot resume: {self.dir / name} is not a valid {model.__name__} "
+                f"({exc.error_count()} errors)"
+            ) from exc
+
+
+# --- Consistency checks for resume (None means consistent) --------------------------
+
+
+def _dump(model: BaseModel) -> Any:
+    return model.model_dump(mode="json")
+
+
+def _check_extraction(extraction: ExtractionResult, guide_text: str) -> str | None:
+    ids = [claim.id for claim in extraction.claims]
+    if len(set(ids)) != len(ids):
+        return "has duplicate claim ids"
+    for claim in extraction.claims:
+        if find_excerpt(guide_text, claim.original_excerpt) != claim.original_excerpt:
+            return f"has claim {claim.id!r} whose excerpt is not in the guide"
+    return None
+
+
+def _check_places(
+    places: PlaceResolutionFile, extraction: ExtractionResult, destination: str
+) -> str | None:
+    if places.destination != destination:
+        return f"was made for destination {places.destination!r}"
+    return _check_embedded(places.extraction, extraction, EXTRACTION_FILE)
+
+
+def _check_confirmation(
+    original: PlaceResolutionFile, confirmed: PlaceResolutionFile
+) -> str | None:
+    """Only places that were not resolved may change, and only by manual confirmation."""
+    if confirmed.destination != original.destination:
+        return f"was made for destination {confirmed.destination!r}"
+    if problem := _check_embedded(confirmed.extraction, original.extraction, EXTRACTION_FILE):
+        return problem
+    if len(confirmed.resolutions) != len(original.resolutions):
+        return f"does not list the same places as {PLACES_FILE}"
+    for before, after in zip(original.resolutions, confirmed.resolutions, strict=True):
+        if (before.place_name, before.claim_ids) != (after.place_name, after.claim_ids):
+            return f"does not list the same places as {PLACES_FILE}"
+        if _dump(before) == _dump(after):
+            continue
+        if before.status == "resolved":
+            return f"changes the automatically resolved place {before.place_name!r}"
+        if (
+            after.reason != "manually_confirmed"
+            or after.confirmation is None
+            or after.confirmation.original_reason != before.reason
+        ):
+            return f"changes {before.place_name!r} without a manual confirmation"
+    return None
+
+
+def _check_embedded(embedded: BaseModel, upstream: BaseModel, upstream_name: str) -> str | None:
+    if _dump(embedded) != _dump(upstream):
+        return f"was not made from the current {upstream_name}"
+    return None
+
+
+def _recorded_llm(settings: Mapping[str, Any]) -> LLMIdentity | None:
+    provider, model = settings.get("provider"), settings.get("model")
+    if isinstance(provider, str) and isinstance(model, str):
+        return LLMIdentity(provider=provider, model=model)
+    return None
+
+
+def _check_llm(recorded: LLMIdentity | None, configured: LLMIdentity) -> str | None:
+    """Provider and model must match; a file without a usable record is not reused."""
+    if recorded is None:
+        return "does not record which LLM model made it (made by an older version)"
+    if recorded != configured:
+        return (
+            f"was made with the LLM {recorded}, but the configured LLM is {configured} "
+            f"({PROVIDER_ENV} / {MODEL_ENV})"
+        )
+    return None
+
+
+def _check_prompt(saved: str, current: str) -> str | None:
+    if saved != current:
+        return f"was made with prompt {saved!r}, not the current {current!r}"
+    return None
+
+
+def _llm_message(exc: LLMError) -> str:
+    """A short message without provider response details."""
+    status = (
+        f" (HTTP {exc.status_code})" if isinstance(exc, LLMAPIError) and exc.status_code else ""
+    )
+    return f"the LLM call failed: {type(exc).__name__}{status}"
