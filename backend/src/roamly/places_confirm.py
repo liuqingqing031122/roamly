@@ -15,6 +15,7 @@ import logging
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Literal
 
 from roamly.cli import CLIError
 from roamly.evaluation.predictions import write_json_file
@@ -47,6 +48,27 @@ REPEATED_SEARCH = (
     "This name was already searched, so the cached result will be shown again. "
     "Try a different name."
 )
+
+
+MatchHint = Literal["no_candidates", "no_exact_match"]
+
+
+def match_hint(candidates: Sequence[PlaceCandidate], searched_name: str) -> MatchHint | None:
+    """Why candidates may need a closer look: none at all, or none with the searched name."""
+    if not candidates:
+        return "no_candidates"
+    wanted = normalize_name(searched_name)
+    if not any(normalize_name(c.name) == wanted for c in candidates):
+        return "no_exact_match"
+    return None
+
+
+def initial_searched_names(resolution: PlaceResolution) -> set[str]:
+    """Names whose search result is already known (and cached) for a place: the
+    automatic lookup, unless it failed, in which case nothing was cached."""
+    if resolution.reason == "lookup_failed":
+        return set()
+    return {normalize_name(resolution.place_name)}
 
 
 class Cancelled(Exception):
@@ -99,7 +121,7 @@ class Session:
         shown_for = resolution.place_name
         # Names whose result is already known: the automatic lookup (unless it failed,
         # in which case nothing was cached) and every successful search here.
-        searched = set() if resolution.reason == "lookup_failed" else {normalize_name(shown_for)}
+        searched = initial_searched_names(resolution)
         show = True
         while True:
             if show:
@@ -139,13 +161,13 @@ class Session:
             print(f"Invalid choice: {choice!r}")
 
     def _show(self, candidates: list[PlaceCandidate], searched_name: str) -> None:
-        if not candidates:
+        hint = match_hint(candidates, searched_name)
+        if hint == "no_candidates":
             print(f"  {NO_CANDIDATES}")
             print(f"  {SEARCH_TIP}")
             print("  Use s to search another name.")
             return
-        wanted = normalize_name(searched_name)
-        if not any(normalize_name(c.name) == wanted for c in candidates):
+        if hint == "no_exact_match":
             print(f"  {NO_EXACT_MATCH}")
         for number, candidate in enumerate(candidates, start=1):
             print("\n".join(format_candidate(candidate, f"{number})", self.parts)))

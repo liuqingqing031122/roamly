@@ -263,6 +263,26 @@ def _claim_section(
     return "\n".join(lines)
 
 
+NO_EVIDENCE_TEXT = "No relevant content was found on the official page that was checked."
+
+
+def user_reason_text(verification: ClaimVerification, record: ClaimEvidence) -> str | None:
+    """A plain, non-technical sentence for a result without an LLM verdict, else None.
+
+    Not Verified gets the upstream cause, Verification Failed a fixed message (never
+    the raw error), and Unable to Verify without evidence says that nothing was found.
+    """
+    if verification.status == "not_verified":
+        text = FETCH_REASON_TEXT.get(record.reason or "", "the evidence was not available")
+        return f"Not verified: {text}."
+    if verification.status == "failed":
+        cause = FAILED_LLM_ERROR_TEXT if verification.reason == "llm_error" else FAILED_OUTPUT_TEXT
+        return f"{cause} {FAILED_ADVICE_TEXT}"
+    if verification.reason == "no_evidence_found":
+        return NO_EVIDENCE_TEXT
+    return None
+
+
 def _not_verified_reason(record: ClaimEvidence) -> str:
     reason = record.reason or "unknown"
     text = FETCH_REASON_TEXT.get(reason, "the evidence was not available")

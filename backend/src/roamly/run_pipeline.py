@@ -193,8 +193,96 @@ def run_pipeline(
     except CLIError as exc:
         raise RunError(str(exc)) from exc
     run = _Run(run_dir, services, resume=resume, use_cache=use_cache, say=say)
-    run.prepare(guide_path, guide_text, destination, now())
-    return run.execute(guide_text, destination, now)
+    run.prepare(guide_path.name, guide_text, destination, now())
+    result = run.execute(guide_text, destination, now)
+    assert isinstance(result, RunResult)
+    return result
+
+
+def create_run(
+    run_dir: Path, guide_text: str, guide_name: str, destination: str, *, now: datetime
+) -> RunManifest:
+    """Start a run directory with `guide.txt` and `run.json`; no step runs yet.
+
+    Refuses a directory that is not empty. The steps then run with `prepare_places`
+    and `finish_run`, which resume from the files in the directory.
+    """
+    if not destination.strip():
+        raise RunError("A destination is required")
+    if run_dir.exists() and any(run_dir.iterdir()):
+        raise RunError(
+            f"Run directory is not empty: {run_dir} "
+            "(use --resume to continue it, or choose another --run-dir)"
+        )
+    manifest = RunManifest(
+        created_at=now,
+        guide_name=guide_name,
+        guide_sha256=sha256_text(guide_text),
+        destination=destination,
+    )
+    path = run_dir / GUIDE_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # An exact copy of the guide text as read (newline="" keeps line endings).
+        with path.open("x", encoding="utf-8", newline="") as file:
+            file.write(guide_text)
+        write_json_file(run_dir / MANIFEST_FILE, manifest.model_dump_json(indent=2))
+    except OSError as exc:
+        raise RunError(f"Cannot write {run_dir}: {exc.strerror}") from exc
+    return manifest
+
+
+def prepare_places(
+    run_dir: Path,
+    services: Services,
+    *,
+    use_cache: bool = True,
+    say: Callable[[str], None] = print,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> PlaceResolutionFile:
+    """Steps 1-2 of a run made by `create_run`: claims and places, then stop.
+
+    Resumes like `--resume`: consistent files are reused, missing ones computed.
+    """
+    result = _continue(run_dir, services, places_only=True, use_cache=use_cache, say=say, now=now)
+    assert isinstance(result, PlaceResolutionFile)
+    return result
+
+
+def finish_run(
+    run_dir: Path,
+    services: Services,
+    *,
+    use_cache: bool = True,
+    say: Callable[[str], None] = print,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> RunResult:
+    """All steps of a run made by `create_run`, reusing every consistent file.
+
+    Place confirmation is not interactive here: when places still need a person,
+    `places.confirmed.json` must already exist, or `ConfirmationRequired` is raised.
+    """
+    result = _continue(run_dir, services, places_only=False, use_cache=use_cache, say=say, now=now)
+    assert isinstance(result, RunResult)
+    return result
+
+
+def _continue(
+    run_dir: Path,
+    services: Services,
+    *,
+    places_only: bool,
+    use_cache: bool,
+    say: Callable[[str], None],
+    now: Callable[[], datetime],
+) -> RunResult | PlaceResolutionFile:
+    run = _Run(run_dir, services, resume=True, use_cache=use_cache, say=say)
+    manifest = run._load(MANIFEST_FILE, RunManifest)
+    guide_text = run._read_text(GUIDE_FILE)
+    if guide_text is None:
+        raise RunError(f"Cannot resume: {run_dir / GUIDE_FILE} is missing or unreadable")
+    run.prepare(manifest.guide_name, guide_text, manifest.destination, now())
+    return run.execute(guide_text, manifest.destination, now, places_only=places_only)
 
 
 class _Run:
@@ -222,23 +310,10 @@ class _Run:
 
     # --- Setup ------------------------------------------------------------------
 
-    def prepare(self, guide_path: Path, guide_text: str, destination: str, now: datetime) -> None:
+    def prepare(self, guide_name: str, guide_text: str, destination: str, now: datetime) -> None:
         digest = sha256_text(guide_text)
         if not self.resume:
-            if self.dir.exists() and any(self.dir.iterdir()):
-                raise RunError(
-                    f"Run directory is not empty: {self.dir} "
-                    "(use --resume to continue it, or choose another --run-dir)"
-                )
-            manifest = RunManifest(
-                created_at=now,
-                guide_name=guide_path.name,
-                guide_sha256=digest,
-                destination=destination,
-            )
-            self._write_guide(guide_text)
-            self._write(MANIFEST_FILE, manifest.model_dump_json(indent=2), step=None)
-            self.manifest = manifest
+            self.manifest = create_run(self.dir, guide_text, guide_name, destination, now=now)
             return
 
         manifest = self._load(MANIFEST_FILE, RunManifest)
@@ -259,7 +334,14 @@ class _Run:
 
     # --- Steps ------------------------------------------------------------------
 
-    def execute(self, guide_text: str, destination: str, now: Callable[[], datetime]) -> RunResult:
+    def execute(
+        self,
+        guide_text: str,
+        destination: str,
+        now: Callable[[], datetime],
+        *,
+        places_only: bool = False,
+    ) -> RunResult | PlaceResolutionFile:
         extraction = self._step(
             1,
             EXTRACTION_FILE,
@@ -293,12 +375,14 @@ class _Run:
                 f"      unresolved: {with_candidates} with candidates to review, "
                 f"{len(unresolved) - with_candidates} without candidates"
             )
+        if places_only:
+            return places
 
         confirmed = self._step(
             3,
             CONFIRMED_FILE,
             PlaceResolutionFile,
-            check=lambda c: _check_confirmation(places, c),
+            check=lambda c: check_confirmation(places, c),
             compute=lambda: self._confirm(places),
         )
         resolved = sum(r.status == "resolved" for r in confirmed.resolutions)
@@ -514,16 +598,6 @@ class _Run:
             message = f"cannot write {path}: {exc.strerror}"
             raise (StageError(step, message) if step else RunError(message)) from exc
 
-    def _write_guide(self, guide_text: str) -> None:
-        """An exact copy of the guide text as read (the run directory is new or empty)."""
-        path = self.dir / GUIDE_FILE
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("x", encoding="utf-8", newline="") as file:
-                file.write(guide_text)
-        except OSError as exc:
-            raise RunError(f"Cannot write {path}: {exc.strerror}") from exc
-
     def _read_text(self, name: str) -> str | None:
         try:
             # newline="" keeps line endings, so the guide copy hashes as written.
@@ -570,9 +644,7 @@ def _check_places(
     return _check_embedded(places.extraction, extraction, EXTRACTION_FILE)
 
 
-def _check_confirmation(
-    original: PlaceResolutionFile, confirmed: PlaceResolutionFile
-) -> str | None:
+def check_confirmation(original: PlaceResolutionFile, confirmed: PlaceResolutionFile) -> str | None:
     """Only places that were not resolved may change, and only by manual confirmation."""
     if confirmed.destination != original.destination:
         return f"was made for destination {confirmed.destination!r}"

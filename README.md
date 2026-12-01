@@ -80,6 +80,16 @@ uv run roamly-run tests/fixtures/porto_guide.txt --destination "Porto, Portugal"
 
 Every step's result is saved in the run directory (`extraction.json`, `places.json`, `places.confirmed.json`, `pages.json`, `evidence.json`, `verification.json`, `report.md`, plus `guide.txt` and `run.json`). If the run stops, for example when place confirmation is cancelled, continue it with the same command plus `--resume`; saved steps are reused only if they still match the guide, the destination, each other, and the configured LLM model (`ROAMLY_LLM_MODEL`). There is no UI yet.
 
+### Local web API
+
+The same pipeline is available as a JSON API for the browser UI (no UI yet). It is for local use only: it binds to `127.0.0.1`, has no authentication, and must not be exposed to a network.
+
+```bash
+uv run roamly-web   # http://127.0.0.1:8000, API docs at /docs
+```
+
+Workflow: `POST /api/runs` with `{"guide_text", "destination"}` (returns a `run_id`), poll `GET /api/runs/{run_id}` until `needs_confirmation` or `ready_to_verify`, review `GET /api/runs/{run_id}/places`, optionally search another name with `POST /api/runs/{run_id}/places/{index}/search`, send every decision at once with `PUT /api/runs/{run_id}/confirmation`, start `POST /api/runs/{run_id}/verify`, poll until `completed`, then read `GET /api/runs/{run_id}/results` or `GET /api/runs/{run_id}/report.md`. A `failed` or `interrupted` run (for example after a server restart) continues with `POST /api/runs/{run_id}/retry`. Web runs are saved in `.roamly_runs/web/<run_id>/`. The same environment variables as for `roamly-run` are needed.
+
 The steps can also be run one by one:
 
 1. Extract claims (calls the LLM; set `ROAMLY_LLM_API_KEY`, never commit it). The result is printed as JSON; local run outputs go to the git-ignored `.roamly_runs/`:

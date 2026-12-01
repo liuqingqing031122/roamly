@@ -20,6 +20,7 @@ roamly-extract-evidence = "roamly.evidence_cli:main"
 roamly-verify = "roamly.verification_cli:main"
 roamly-report = "roamly.report_cli:main"
 roamly-run = "roamly.run_cli:main"
+roamly-web = "roamly.main:serve"
 
 [build-system]
 requires = ["hatchling"]
