@@ -17,12 +17,15 @@ import {
   outcomeOf,
   type Outcome,
 } from "../../lib/results";
+import { placeName } from "../../lib/steps";
 import { Button, ButtonLink, Card, Notice, Spinner } from "../ui";
 import { ClaimDetail } from "./ClaimDetail";
 import { ClaimList } from "./ClaimList";
 import { GuideText } from "./GuideText";
 import { OutcomeBadge } from "./Outcome";
 import { ResultsSummary } from "./ResultsSummary";
+import { PdfExport, usePrint } from "./PdfExport";
+import { PrintReport } from "./PrintReport";
 import { LanguagePicker, TranslationProvider } from "./Translation";
 
 export function Results({ runId, onNotCompleted }: { runId: string; onNotCompleted: () => void }) {
@@ -81,6 +84,7 @@ interface Selection {
 export function ResultsView({ results }: { results: ResultsResponse }) {
   const wide = useWide();
   const translations = useTranslations(results.run_id);
+  const printing = usePrint(`Roamly report – ${placeName(results.destination)} – ${results.run_id}`);
   // On wide screens the most important detail is shown straight away; on narrow ones
   // nothing opens until the person taps a highlight.
   const [selection, setSelection] = useState<Selection | null>(() => {
@@ -161,7 +165,16 @@ export function ResultsView({ results }: { results: ResultsResponse }) {
   return (
     <TranslationProvider value={translations}>
     <div className="space-y-6">
-      <ResultsSummary counts={counts} results={results} actions={<LanguagePicker />} />
+      <ResultsSummary
+        counts={counts}
+        results={results}
+        actions={
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+            <LanguagePicker />
+            <PdfExport print={printing.print} busy={printing.request !== null} error={printing.error} />
+          </div>
+        }
+      />
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <div className="space-y-6">
@@ -252,6 +265,19 @@ export function ResultsView({ results }: { results: ResultsResponse }) {
           Download Markdown report (for developers)
         </a>
       </div>
+      {printing.request && (
+        <PrintReport
+          results={results}
+          segments={segments}
+          numbers={numbers}
+          counts={counts}
+          translation={
+            printing.request.language === "original"
+              ? null
+              : { language: printing.request.language, translated: translations.translated }
+          }
+        />
+      )}
     </div>
     </TranslationProvider>
   );

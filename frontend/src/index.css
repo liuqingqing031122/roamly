@@ -101,6 +101,83 @@
   }
 }
 
+/*
+ * The printable report (PrintReport, "Download PDF"). It exists only while printing,
+ * and is never shown on screen. When printing it, the app is hidden and the report is
+ * laid out on A4 in black and dark grey on white, with system fonts for every script
+ * (Latin, Chinese, Japanese) and blocks kept together where possible.
+ */
+.print-report {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm 15mm 18mm;
+  }
+
+  html.roamly-printing body {
+    background: #fff;
+  }
+
+  html.roamly-printing #root {
+    display: none;
+  }
+
+  html.roamly-printing .print-report {
+    display: block;
+    color: #1f1e1b;
+    font-family:
+      ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial,
+      "PingFang SC", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK SC",
+      "Noto Sans CJK JP", "Microsoft YaHei", "Yu Gothic", "Noto Sans", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.55;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-report .font-display {
+    font-family:
+      "Iowan Old Style", "Baskerville", "Palatino Linotype", Palatino, Georgia,
+      "Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Noto Serif CJK JP", serif;
+  }
+
+  .print-report .pr-keep,
+  .print-report li {
+    break-inside: avoid;
+  }
+
+  .print-report .pr-keep-next,
+  .print-report h2,
+  .print-report h3 {
+    break-after: avoid;
+  }
+
+  .print-report .pr-claim {
+    break-inside: auto;
+  }
+
+  .print-report .pr-claim > h3 + p {
+    break-before: avoid;
+  }
+
+  .print-report .pr-mark[data-numbers]::after {
+    content: " [" attr(data-numbers) "]";
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.7em;
+    vertical-align: super;
+    color: #5c5a50;
+  }
+
+  .print-report p,
+  .print-report li {
+    orphans: 3;
+    widows: 3;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
