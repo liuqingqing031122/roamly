@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+/*
+ * Roamly design tokens: deep forest green pages, soft oat cards, a sage-green accent,
+ * charcoal ink. Calm and low-glare, with no decoration. Text/background pairs meet
+ * WCAG AA (4.5:1).
+ */
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-display:
+    "Iowan Old Style", "Baskerville", "Hoefler Text", "Palatino Linotype", Palatino,
+    "Book Antiqua", Georgia, serif;
+
+  /* Pages: deep forest green. On forest, oat text is 11:1 and mist text 6:1. */
+  --color-forest: #2c3d33;
+  --color-forest-line: #44584b;
+  --color-mist: #b8c3b3; /* secondary text on forest */
+  --color-fern: #a9c4a2; /* small accents on forest */
+  /* The homepage form section's tint over the photo: dark enough that oat text on it
+     stays above 4.5:1 even over the brightest meadow. */
+  --color-forest-tint: rgb(44 61 51 / 0.75);
+
+  /* Cards: soft oat, never white. Ink on oat is 12:1, ink-muted 5.6:1. */
+  --color-oat: #ebe4d4;
+  --color-oat-field: #f4efe4; /* fields and insets inside a card */
+  --color-line: #d6cdb9; /* fine borders on oat */
+  --color-line-strong: #8e887a; /* form field and button borders, 3:1 on oat */
+  --color-ink: #2b2a26; /* body text */
+  --color-ink-muted: #5c5a50; /* secondary text */
+
+  --color-accent: #4a6b55; /* sage: buttons, links, focus; 6:1 with white */
+  --color-accent-strong: #3a5644;
+  --color-accent-soft: #dfe6d6;
+
+  --color-attention: #6f5426; /* warm brown text for gentle notices, 6:1 on its soft bg */
+  --color-attention-soft: #efe5cf;
+  --color-danger: #9b3b34;
+  --color-danger-soft: #f1ddd6;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    /* The homepage CTA scrolls to the form; turned off under reduced motion below. */
+    scroll-behavior: smooth;
+  }
+
+  body {
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    background-color: var(--color-forest);
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-accent-soft);
+  }
+}
+
+@layer components {
+  /*
+   * Frosted glass for the homepage form: the photo behind is blurred and tinted with
+   * oat. Secondary and error text inside are darkened to keep 4.5:1 on the glass.
+   * Without backdrop-filter, or when the person asks for less transparency, the card
+   * is solid oat instead.
+   */
+  .glass-card {
+    --color-ink-muted: #3a3832;
+    --color-danger: #86302a;
+    background-color: rgb(235 228 212 / 0.68);
+    border: 1px solid rgb(255 255 255 / 0.28);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    backdrop-filter: blur(22px) saturate(1.4);
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-card {
+      background-color: rgb(235 228 212 / 0.96);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .glass-card {
+      background-color: rgb(235 228 212);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

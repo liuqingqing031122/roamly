@@ -78,11 +78,38 @@ The whole flow runs with one command (needs `ROAMLY_LLM_API_KEY`, `ROAMLY_NOMINA
 uv run roamly-run tests/fixtures/porto_guide.txt --destination "Porto, Portugal" --run-dir .roamly_runs/porto-demo
 ```
 
-Every step's result is saved in the run directory (`extraction.json`, `places.json`, `places.confirmed.json`, `pages.json`, `evidence.json`, `verification.json`, `report.md`, plus `guide.txt` and `run.json`). If the run stops, for example when place confirmation is cancelled, continue it with the same command plus `--resume`; saved steps are reused only if they still match the guide, the destination, each other, and the configured LLM model (`ROAMLY_LLM_MODEL`). There is no UI yet.
+Every step's result is saved in the run directory (`extraction.json`, `places.json`, `places.confirmed.json`, `pages.json`, `evidence.json`, `verification.json`, `report.md`, plus `guide.txt` and `run.json`). If the run stops, for example when place confirmation is cancelled, continue it with the same command plus `--resume`; saved steps are reused only if they still match the guide, the destination, each other, and the configured LLM model (`ROAMLY_LLM_MODEL`). A browser UI is in progress; see below.
+
+### Local web app
+
+The browser UI lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS). It needs Node.js 20 or newer and the backend API below. Install once:
+
+```bash
+cd frontend
+npm install
+```
+
+Start the two servers in two terminals:
+
+```bash
+# Terminal 1, from backend/ (needs ROAMLY_LLM_API_KEY and ROAMLY_NOMINATIM_USER_AGENT)
+uv run roamly-web     # API on http://127.0.0.1:8000
+
+# Terminal 2, from frontend/
+npm run dev           # app on http://127.0.0.1:5173
+```
+
+Open http://127.0.0.1:5173. The Vite dev server forwards every `/api/...` request to `http://127.0.0.1:8000`, so the browser only talks to one origin and the API needs no CORS. The proxy keeps the browser's Host header (`127.0.0.1:5173` or `localhost:5173`), which the API's local-only Host check accepts. The frontend has no environment variables and never sees the API key; all secrets stay in the backend's environment.
+
+Frontend checks, from `frontend/`: `npm test` (Vitest, API calls mocked), `npm run typecheck`, `npm run lint`, and `npm run build`.
+
+The whole workflow runs in the browser: create a run, follow Phase A, review the places Roamly could not match (choose a candidate, search another name, or skip), confirm them, start verification, and follow it. When the run completes, the same page shows the results: a short summary of what was found, the guide exactly as entered with each checked detail highlighted, and the outcome, explanation, official-website evidence, and checked page of any detail you select. A list of all details puts those that need correction first. The Markdown report is still available as a secondary download for developers. A failed or interrupted run can be retried from its page, on the same run.
+
+Current limitations (M6.3): place choices are kept only until they are confirmed (refreshing the review page keeps earlier searches but not unsent choices); a detail whose wording appears several times in the guide is highlighted at its first occurrence only; a run is only reachable through its link (there is no run history).
 
 ### Local web API
 
-The same pipeline is available as a JSON API for the browser UI (no UI yet). It is for local use only: it binds to `127.0.0.1`, has no authentication, and must not be exposed to a network.
+The same pipeline is available as a JSON API, used by the browser UI. It is for local use only: it binds to `127.0.0.1`, has no authentication, and must not be exposed to a network.
 
 ```bash
 uv run roamly-web   # http://127.0.0.1:8000, API docs at /docs

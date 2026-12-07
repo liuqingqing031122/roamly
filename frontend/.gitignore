@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+# Never put secrets in the frontend; it has no environment files.
+.env
+.env.*
