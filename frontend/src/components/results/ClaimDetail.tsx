@@ -13,6 +13,7 @@ import type { ClaimResultView, EvidenceView } from "../../api/types";
 import { CLAIM_TYPE_LABEL, OUTCOME_MEANING, outcomeOf } from "../../lib/results";
 import { formatDateTime } from "./ResultsSummary";
 import { OutcomeBadge } from "./Outcome";
+import { EvidenceTranslation, LanguagePicker, ReadableText, useReading } from "./Translation";
 
 interface ClaimDetailProps {
   claim: ClaimResultView;
@@ -32,8 +33,14 @@ export const ClaimDetail = forwardRef<HTMLHeadingElement, ClaimDetailProps>(func
   const other = claim.evidence.filter((e) => !e.cited);
   const checked = safeHref(claim.checked_url);
   // The model's explanation for completed checks, else the reason there is no verdict,
-  // else what the outcome means.
-  const why = claim.explanation ?? claim.reason_text ?? OUTCOME_MEANING[outcome];
+  // else what the outcome means (part of the English UI, not translated).
+  const why = claim.explanation
+    ? { id: `${claim.claim_id}/explanation`, text: claim.explanation }
+    : claim.reason_text
+      ? { id: `${claim.claim_id}/reason`, text: claim.reason_text }
+      : null;
+  const reading = useReading();
+  const translating = reading.language !== "original";
 
   return (
     <article aria-labelledby={`detail-${claim.claim_id}`} className="space-y-4">
@@ -54,7 +61,11 @@ export const ClaimDetail = forwardRef<HTMLHeadingElement, ClaimDetailProps>(func
         </h3>
       </header>
 
-      <p className="leading-relaxed whitespace-pre-line">{why}</p>
+      {why ? (
+        <ReadableText key={`${why.id}-${reading.language}`} id={why.id} original={why.text} />
+      ) : (
+        <p className="leading-relaxed">{OUTCOME_MEANING[outcome]}</p>
+      )}
 
       {checked && (
         <p className="text-sm">
@@ -81,6 +92,8 @@ export const ClaimDetail = forwardRef<HTMLHeadingElement, ClaimDetailProps>(func
           </ul>
         </div>
       )}
+
+      <LanguagePicker label="Read in" />
 
       <details className="group rounded-xl border border-line bg-oat-field/60 [&_summary::-webkit-details-marker]:hidden">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-accent-strong hover:bg-white/50">
@@ -120,9 +133,12 @@ export const ClaimDetail = forwardRef<HTMLHeadingElement, ClaimDetailProps>(func
               <p className="mt-2 text-sm text-ink-muted">No excerpts about this detail were found.</p>
             ) : (
               <>
-                <p className="mt-1 text-sm text-ink-muted">Quoted as published, in the website's language.</p>
-                <EvidenceList items={cited} label={other.length > 0 ? "Used for this result" : null} />
-                <EvidenceList items={other} label={cited.length > 0 ? "Also found" : null} />
+                <p className="mt-1 text-sm text-ink-muted">
+                  Quoted as published, in the website's language.
+                  {translating && " AI translations are for reading only and may contain mistakes; the original is what was checked."}
+                </p>
+                <EvidenceList claimId={claim.claim_id} items={cited} label={other.length > 0 ? "Used for this result" : null} />
+                <EvidenceList claimId={claim.claim_id} items={other} label={cited.length > 0 ? "Also found" : null} />
               </>
             )}
           </section>
@@ -136,7 +152,15 @@ export const ClaimDetail = forwardRef<HTMLHeadingElement, ClaimDetailProps>(func
   );
 });
 
-function EvidenceList({ items, label }: { items: EvidenceView[]; label: string | null }) {
+function EvidenceList({
+  claimId,
+  items,
+  label,
+}: {
+  claimId: string;
+  items: EvidenceView[];
+  label: string | null;
+}) {
   if (items.length === 0) return null;
   return (
     <div className="mt-3">
@@ -149,6 +173,7 @@ function EvidenceList({ items, label }: { items: EvidenceView[]; label: string |
               <blockquote className="text-[0.95rem] leading-relaxed break-words whitespace-pre-line">
                 {item.excerpt}
               </blockquote>
+              <EvidenceTranslation id={`${claimId}/evidence/${item.evidence_id}`} />
               <p className="mt-2 text-sm text-ink-muted">
                 {href && (
                   <>

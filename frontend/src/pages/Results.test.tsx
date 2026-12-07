@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ResultsResponse } from "../api/types";
 import {
   apiError,
+  deferred,
   GUIDE_TEXT,
   json,
   mockFetch,
@@ -63,7 +64,7 @@ describe("Results page", () => {
         "The official website says something different, so check it before you travel; 3 details couldn't be confirmed either way.",
       ),
     ).toBeInTheDocument();
-    const summary = screen.getByRole("heading", { name: "1 detail needs correction" }).parentElement!.parentElement!;
+    const summary = screen.getByRole("heading", { name: "1 detail needs correction" }).closest(".rounded-3xl") as HTMLElement;
     const tiles = within(summary).getAllByRole("term").map((t) => [t.textContent, t.nextElementSibling?.textContent]);
     expect(tiles).toEqual([
       ["Needs Correction", "1"],
@@ -292,5 +293,177 @@ describe("Results page", () => {
     expect(calls.map((c) => c.url)).toEqual([BASE, `${BASE}/results`]);
     const results: ResultsResponse = resultsResponse();
     expect(screen.getAllByRole("button", { name: /^Detail/ })).toHaveLength(results.segments.filter((s) => s.claim_ids.length).length);
+  });
+});
+
+// --- Translation ------------------------------------------------------------------------
+
+const ZH = {
+  run_id: RUN_ID,
+  language: "zh-Hans",
+  items: [
+    { id: "claim-1/explanation", status: "translated", text: "网站列出的开放时间为每天 9:00 起。" },
+    { id: "claim-1/evidence/ev-1", status: "translated", text: "每天开放，9h00 至 19h00。" },
+    { id: "claim-2/explanation", status: "translated", text: "网站说门票在门口出售。<script>alert(1)</script>" },
+    { id: "claim-2/evidence/ev-2", status: "translated", text: "门票在<b>门口</b>出售。" },
+    { id: "claim-2/evidence/ev-3", status: "unavailable", text: null },
+    { id: "claim-3/reason", status: "same_language", text: null },
+  ],
+};
+
+const FR = {
+  run_id: RUN_ID,
+  language: "fr",
+  items: [{ id: "claim-2/explanation", status: "translated", text: "Le site indique que les billets sont vendus à l'entrée." }],
+};
+
+function serveWithTranslations(translate: (language: string) => Response | Promise<Response>) {
+  return mockFetch((call: Call) => {
+    if (call.url === `${BASE}/results`) return json(200, resultsResponse());
+    if (call.url === `${BASE}/translations`) return translate((call.body as { language: string }).language);
+    return json(200, COMPLETED);
+  });
+}
+
+const translationCalls = (calls: Call[]) => calls.filter((c) => c.url === `${BASE}/translations`);
+const pickers = () => screen.getAllByRole("combobox");
+const topPicker = () => screen.getByLabelText("Read results in");
+const detailPicker = () => within(detailPanel()).getByLabelText("Read in");
+
+describe("Reading results in another language", () => {
+  it("shows the originals and asks for nothing by default", async () => {
+    const { calls } = serveWithTranslations(() => json(200, ZH));
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    expect(pickers()).toHaveLength(2);
+    expect(topPicker()).toHaveValue("original");
+    expect(detailPicker()).toHaveValue("original");
+    expect(translationCalls(calls)).toHaveLength(0);
+    expect(screen.queryByText("AI translation")).not.toBeInTheDocument();
+  });
+
+  it("translates explanations and evidence, keeping every original", async () => {
+    const reply = deferred<Response>();
+    const { calls } = serveWithTranslations(() => reply.promise);
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    fireEvent.change(topPicker(), { target: { value: "zh-Hans" } });
+
+    expect(translationCalls(calls)).toEqual([
+      { url: `${BASE}/translations`, method: "POST", body: { language: "zh-Hans" } },
+    ]);
+    expect(screen.getAllByText("Translating…").length).toBeGreaterThan(0);
+    // While translating, everything stays readable in the original.
+    const panel = detailPanel();
+    expect(within(panel).getByText(/^The website says tickets are sold at the door\./)).toBeInTheDocument();
+
+    await act(async () => reply.resolve(json(200, ZH)));
+
+    expect(detailPicker()).toHaveValue("zh-Hans"); // one shared choice
+    const explanation = within(panel).getByText("网站说门票在门口出售。<script>alert(1)</script>");
+    expect(explanation).toHaveAttribute("lang", "zh-Hans");
+    expect(document.querySelector("script, b")).toBeNull();
+    expect(within(panel).getAllByText("AI translation").length).toBeGreaterThan(0);
+    // The English explanation is one click away.
+    expect(within(panel).queryByText(/^The website says tickets are sold at the door\./)).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Show original" }));
+    expect(within(panel).getByText(/^The website says tickets are sold at the door\./)).toBeInTheDocument();
+
+    // Evidence: the original excerpt stays, the translation is added below it.
+    const evidence = within(panel).getByText("View evidence").closest("details")!;
+    expect(within(evidence).getByText("Bilhetes à venda na <b>porta</b>.")).toBeInTheDocument();
+    expect(within(evidence).getByText("门票在<b>门口</b>出售。")).toHaveAttribute("lang", "zh-Hans");
+    expect(within(evidence).getByText("Visitas guiadas disponíveis.")).toBeInTheDocument();
+    expect(within(evidence).getByText("No translation is available for this excerpt.")).toBeInTheDocument();
+    expect(within(evidence).getByText(/the original is what was checked/)).toBeInTheDocument();
+
+    // The guide, outcomes, and links don't change.
+    expect(guide().textContent).toBe(GUIDE_TEXT);
+    expect(within(panel).getByText("Needs Correction")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("link")[0]).toHaveAttribute("href", "https://www.livrarialello.pt/en/tickets");
+  });
+
+  it("changes language from the detail and reuses translations already loaded", async () => {
+    const { calls } = serveWithTranslations((language) => json(200, language === "fr" ? FR : ZH));
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    fireEvent.change(detailPicker(), { target: { value: "zh-Hans" } });
+    await screen.findByText("网站说门票在门口出售。<script>alert(1)</script>");
+    expect(topPicker()).toHaveValue("zh-Hans");
+
+    fireEvent.change(detailPicker(), { target: { value: "fr" } });
+    await screen.findByText("Le site indique que les billets sont vendus à l'entrée.");
+    fireEvent.change(topPicker(), { target: { value: "zh-Hans" } });
+    expect(screen.getByText("网站说门票在门口出售。<script>alert(1)</script>")).toBeInTheDocument();
+
+    fireEvent.change(topPicker(), { target: { value: "original" } });
+    expect(screen.queryByText("AI translation")).not.toBeInTheDocument();
+    expect(translationCalls(calls).map((c) => (c.body as { language: string }).language)).toEqual(["zh-Hans", "fr"]);
+  });
+
+  it("never shows a late answer for a language no longer chosen", async () => {
+    const chinese = deferred<Response>();
+    serveWithTranslations((language) => (language === "zh-Hans" ? chinese.promise : json(200, FR)));
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    fireEvent.change(topPicker(), { target: { value: "zh-Hans" } });
+    fireEvent.change(topPicker(), { target: { value: "fr" } });
+    await screen.findByText("Le site indique que les billets sont vendus à l'entrée.");
+    await act(async () => chinese.resolve(json(200, ZH)));
+
+    expect(screen.queryByText(/网站/)).not.toBeInTheDocument();
+    expect(topPicker()).toHaveValue("fr");
+  });
+
+  it("keeps the originals when translation fails, and tries again on request", async () => {
+    let fail = true;
+    const { calls } = serveWithTranslations(() =>
+      fail ? apiError(502, "translation_failed", "The translation failed: HTTP 401 sk-secret") : json(200, ZH),
+    );
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    fireEvent.change(topPicker(), { target: { value: "zh-Hans" } });
+    expect((await screen.findAllByText(/Translation unavailable right now\./)).length).toBeGreaterThan(0);
+    expect(document.body).not.toHaveTextContent("sk-secret");
+    expect(within(detailPanel()).getByText(/^The website says tickets are sold at the door\./)).toBeInTheDocument();
+    // The page still works.
+    fireEvent.click(within(guide()).getByRole("button", { name: /^Detail 1/ }));
+    expect(within(detailPanel()).getByRole("heading", { level: 3, name: "Livraria Lello" })).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(within(detailPanel()).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("网站列出的开放时间为每天 9:00 起。")).toBeInTheDocument();
+    expect(translationCalls(calls)).toHaveLength(2);
+  });
+
+  it("treats a malformed translation answer as unavailable", async () => {
+    serveWithTranslations(() =>
+      json(200, { ...ZH, items: [{ id: "claim-2/explanation", status: "translated", text: null }] }),
+    );
+    renderApp(RUN_PATH);
+    await screen.findByRole("heading", { name: "Your guide" });
+
+    fireEvent.change(topPicker(), { target: { value: "zh-Hans" } });
+
+    expect((await screen.findAllByText(/Translation unavailable right now\./)).length).toBeGreaterThan(0);
+    expect(within(detailPanel()).getByText(/^The website says tickets are sold at the door\./)).toBeInTheDocument();
+  });
+
+  it("remembers the chosen language", async () => {
+    window.localStorage.setItem("roamly.readingLanguage", "zh-Hans");
+    const { calls } = serveWithTranslations(() => json(200, ZH));
+    renderApp(RUN_PATH);
+
+    expect(await screen.findByText("网站说门票在门口出售。<script>alert(1)</script>")).toBeInTheDocument();
+    expect(topPicker()).toHaveValue("zh-Hans");
+    expect(translationCalls(calls)).toHaveLength(1);
+
+    fireEvent.change(topPicker(), { target: { value: "original" } });
+    expect(window.localStorage.getItem("roamly.readingLanguage")).toBeNull();
   });
 });

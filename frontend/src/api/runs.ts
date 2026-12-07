@@ -25,7 +25,11 @@ import {
   type PlaceView,
   type PlacesResponse,
   type ResultsResponse,
+  type LanguageCode,
   type SegmentView,
+  type TranslationItemView,
+  type TranslationResponse,
+  TRANSLATION_LANGUAGES,
   type RunStatusResponse,
   type SearchResponse,
   type SearchView,
@@ -42,6 +46,7 @@ export const endpoints = {
   verify: (runId: string) => `/api/runs/${encodeURIComponent(runId)}/verify`,
   retry: (runId: string) => `/api/runs/${encodeURIComponent(runId)}/retry`,
   results: (runId: string) => `/api/runs/${encodeURIComponent(runId)}/results`,
+  translations: (runId: string) => `/api/runs/${encodeURIComponent(runId)}/translations`,
   report: (runId: string) => `/api/runs/${encodeURIComponent(runId)}/report.md`,
 } as const;
 
@@ -94,6 +99,20 @@ export function confirmPlaces(
 /** The results of a completed run (409 `not_completed` otherwise). */
 export function getResults(runId: string, signal?: AbortSignal): Promise<ResultsResponse> {
   return request(endpoints.results(runId), { signal, parse: parseResults });
+}
+
+/** Translations of a completed run's explanations and evidence (may take a few seconds). */
+export function translateResults(
+  runId: string,
+  language: LanguageCode,
+  signal?: AbortSignal,
+): Promise<TranslationResponse> {
+  return request(endpoints.translations(runId), {
+    method: "POST",
+    body: { language },
+    signal,
+    parse: parseTranslations,
+  });
 }
 
 /** Starts verification of a run whose places are ready (POST, 202). */
@@ -328,6 +347,23 @@ export function parseResults(data: unknown): ResultsResponse {
     retrieved_to: expectNullableString(body.retrieved_to, "retrieved_to"),
     claims,
     segments: expectList(body.segments, "segments", parseSegment),
+  };
+}
+
+function parseTranslationItem(data: unknown, what: string): TranslationItemView {
+  const body = expectObject(data, what);
+  const status = expectOneOf(body.status, ["translated", "same_language", "unavailable"] as const, `${what}.status`);
+  const text = expectNullableString(body.text, `${what}.text`);
+  if ((status === "translated") !== (text !== null)) throw new ShapeError(`${what}.text does not match its status`);
+  return { id: expectString(body.id, `${what}.id`), status, text };
+}
+
+export function parseTranslations(data: unknown): TranslationResponse {
+  const body = expectObject(data, "response");
+  return {
+    run_id: expectString(body.run_id, "run_id"),
+    language: expectOneOf(body.language, TRANSLATION_LANGUAGES, "language"),
+    items: expectList(body.items, "items", parseTranslationItem),
   };
 }
 

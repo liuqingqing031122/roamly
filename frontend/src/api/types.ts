@@ -224,6 +224,30 @@ export interface ResultsResponse {
   segments: SegmentView[];
 }
 
+// --- Translations (POST /api/runs/{id}/translations) ---------------------------------
+
+/** Languages the server translates into (roamly.translation.LANGUAGES). */
+export const TRANSLATION_LANGUAGES = ["en", "zh-Hans", "es", "fr", "de", "ja"] as const;
+export type LanguageCode = (typeof TRANSLATION_LANGUAGES)[number];
+export type TranslationStatus = "translated" | "same_language" | "unavailable";
+
+/**
+ * A translation of one shown text, for reading only. Ids: "<claim>/explanation",
+ * "<claim>/reason", "<claim>/evidence/<evidence id>".
+ */
+export interface TranslationItemView {
+  id: string;
+  status: TranslationStatus;
+  /** AI-generated: plain text only, and only when status is "translated". */
+  text: string | null;
+}
+
+export interface TranslationResponse {
+  run_id: string;
+  language: LanguageCode;
+  items: TranslationItemView[];
+}
+
 /** The backend's error body: {"error": {"code", "message"}}. */
 export interface ErrorBody {
   code: string;

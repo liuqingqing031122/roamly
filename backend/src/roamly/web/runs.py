@@ -28,7 +28,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
@@ -68,6 +68,8 @@ from roamly.run_pipeline import (
     finish_run,
     prepare_places,
 )
+from roamly.translation import DEFAULT_CACHE_DIR as TRANSLATION_CACHE_DIR
+from roamly.translation import TranslationCache, TranslationResult, translate_texts
 from roamly.verification_cli import VerificationFile
 from roamly.web.results import build_results, summary_view
 from roamly.web.schemas import (
@@ -83,6 +85,8 @@ from roamly.web.schemas import (
     RunStatusResponse,
     SearchResponse,
     SearchView,
+    TranslationItemView,
+    TranslationResponse,
 )
 from roamly.web_fetch_cli import create_fetcher
 
@@ -155,6 +159,19 @@ class SerializedSearch:
             return self._search.search(name, destination=destination)
 
 
+class _LazyClient:
+    """Creates the LLM client only when a translation needs a model call."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+        self._client: Any = None
+
+    def complete_structured(self, **kwargs: Any) -> Any:
+        if self._client is None:
+            self._client = self._factory()
+        return self._client.complete_structured(**kwargs)
+
+
 def check_environment() -> str | None:
     """The missing setting that a run needs, or None (values are never shown)."""
     for name in (API_KEY_ENV, NOMINATIM_USER_AGENT_ENV):
@@ -189,8 +206,10 @@ class WebRuns:
         start_task: Callable[[Callable[[], None]], None] = start_thread,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         search_limit: int = SEARCH_LIMIT,
+        translation_cache_dir: Path | None = TRANSLATION_CACHE_DIR,
     ) -> None:
         self.root = root
+        self.translation_cache_dir = translation_cache_dir
         self.services = services or default_services()
         self.preflight = preflight
         self.start_task = start_task
@@ -199,6 +218,10 @@ class WebRuns:
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._active: set[str] = set()  # runs whose phase runs in this process
+        # One translation per run and language at a time (a second request waits and
+        # then reads the cache), and at most two model-calling translations overall.
+        self._translation_locks: dict[tuple[str, str], threading.Lock] = {}
+        self._translation_slots = threading.BoundedSemaphore(2)
 
     # --- Operations -------------------------------------------------------------
 
@@ -370,6 +393,64 @@ class WebRuns:
             return build_results(run_id, guide_text, result)
         except KeyError as exc:
             raise ApiError(500, "run_corrupt", "The results of this run are inconsistent.") from exc
+
+    def translate(self, run_id: str, language: str) -> TranslationResponse:
+        """Translations of the shown explanations, reasons, and evidence, for reading.
+
+        Presentation only: nothing of the run is changed. Explanations and reasons are
+        written in English, so they are not sent for an English reader. A failed text
+        is "unavailable"; only when every text needing a model call failed is the
+        request an error (502).
+        """
+        results = self.results(run_id)
+        items: dict[str, str] = {}
+        known_english: list[str] = []
+        for claim in results.claims:
+            for kind, text in (("explanation", claim.explanation), ("reason", claim.reason_text)):
+                if not text:
+                    continue
+                key = f"{claim.claim_id}/{kind}"
+                if language == "en":
+                    known_english.append(key)
+                else:
+                    items[key] = text
+            for evidence in claim.evidence:
+                items[f"{claim.claim_id}/evidence/{evidence.evidence_id}"] = evidence.excerpt
+
+        with self._guard:
+            lock = self._translation_locks.setdefault((run_id, language), threading.Lock())
+        with lock, self._translation_slots:
+            cache = (
+                TranslationCache(
+                    self.translation_cache_dir,
+                    self.services.configured_llm().model_dump(mode="json"),
+                )
+                if self.translation_cache_dir is not None
+                else None
+            )
+            try:
+                client = _LazyClient(self.services.client_factory)
+                run = translate_texts(client, items, language, cache)
+            except CLIError as exc:
+                raise ApiError(
+                    503, "not_configured", "Translation is not configured on the server."
+                ) from exc
+        if (
+            run.model_calls > 0
+            and run.failed_calls == run.model_calls
+            and not any(r.status != "unavailable" for r in run.results.values())
+        ):
+            raise ApiError(502, "translation_failed", "The translation failed. Try again.")
+        same = TranslationResult("same_language", None)
+        found = {**run.results, **dict.fromkeys(known_english, same)}
+        return TranslationResponse(
+            run_id=run_id,
+            language=language,  # type: ignore[arg-type]
+            items=[
+                TranslationItemView(id=key, status=result.status, text=result.text)
+                for key, result in found.items()
+            ],
+        )
 
     def report(self, run_id: str) -> str:
         return self._read(self._completed(run_id), REPORT_FILE)

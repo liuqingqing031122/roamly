@@ -134,6 +134,15 @@ export function resultsErrorMessage(error: unknown): string {
   return "We couldn't load the results of this run. Please try again.";
 }
 
+/** A short message when translations can't be loaded (the originals stay visible). */
+export function translationErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === "network") return "Translation unavailable: we couldn't reach Roamly.";
+    if (error.code === "not_configured") return "Translation isn't set up on the Roamly server.";
+  }
+  return "Translation unavailable right now.";
+}
+
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.kind === "http" && error.status === 404;
 }

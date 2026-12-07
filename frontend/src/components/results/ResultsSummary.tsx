@@ -6,7 +6,16 @@ import { Card } from "../ui";
 import { OutcomeIcon } from "./Outcome";
 
 /** The findings at a glance: one sentence and three compact counts. */
-export function ResultsSummary({ counts, results }: { counts: Counts; results: ResultsResponse }) {
+export function ResultsSummary({
+  counts,
+  results,
+  actions,
+}: {
+  counts: Counts;
+  results: ResultsResponse;
+  /** Controls shown at the top of the card (the language picker). */
+  actions?: ReactNode;
+}) {
   const message = summaryMessage(counts);
   const breakdown = [
     counts.couldntConfirm && `${counts.couldntConfirm} couldn't confirm`,
@@ -16,9 +25,12 @@ export function ResultsSummary({ counts, results }: { counts: Counts; results: R
 
   return (
     <Card className="space-y-4 p-5! sm:p-7!">
-      <div>
-        <h2 className="font-display text-2xl font-medium tracking-tight">{message.heading}</h2>
-        <p className="mt-1 text-ink-muted">{message.text}</p>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-80">
+          <h2 className="font-display text-2xl font-medium tracking-tight">{message.heading}</h2>
+          <p className="mt-1 text-ink-muted">{message.text}</p>
+        </div>
+        {actions}
       </div>
 
       <dl className="grid grid-cols-3 gap-2 sm:gap-3">

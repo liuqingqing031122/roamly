@@ -27,6 +27,8 @@ from roamly.web.schemas import (
     RunStatusResponse,
     SearchRequest,
     SearchResponse,
+    TranslationRequest,
+    TranslationResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,10 @@ def build_router(runs: WebRuns) -> APIRouter:
     @router.get("/runs/{run_id}/results", response_model=ResultsResponse)
     def results(run_id: str) -> ResultsResponse:
         return runs.results(run_id)
+
+    @router.post("/runs/{run_id}/translations", response_model=TranslationResponse)
+    def translate(run_id: str, request: TranslationRequest) -> TranslationResponse:
+        return runs.translate(run_id, request.language)
 
     @router.get("/runs/{run_id}/report.md", response_class=PlainTextResponse)
     def report(run_id: str) -> PlainTextResponse:

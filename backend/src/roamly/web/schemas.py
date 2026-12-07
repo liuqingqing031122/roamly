@@ -15,6 +15,7 @@ from roamly.cli import MAX_SOURCE_CHARS
 from roamly.domain import ClaimType
 from roamly.places import AreaCheck, ResolutionReason, ResolutionStatus
 from roamly.places_confirm import MatchHint
+from roamly.translation import LanguageCode, TranslationStatus
 from roamly.verification import FactVerdict, VerificationStatus
 
 MAX_GUIDE_CHARS = MAX_SOURCE_CHARS  # the same limit as `roamly-extract`
@@ -113,6 +114,10 @@ class Decision(_Request):
 
 class ConfirmationRequest(_Request):
     decisions: list[Decision] = Field(max_length=MAX_DECISIONS)
+
+
+class TranslationRequest(_Request):
+    language: LanguageCode
 
 
 # --- Responses ------------------------------------------------------------------
@@ -280,3 +285,20 @@ class ResultsResponse(BaseModel):
     retrieved_to: datetime | None
     claims: list[ClaimResultView]
     segments: list[SegmentView]
+
+
+class TranslationItemView(BaseModel):
+    """A translation of one shown text, for reading only; the original is unchanged.
+
+    Ids: "<claim_id>/explanation", "<claim_id>/reason", "<claim_id>/evidence/<evidence_id>".
+    """
+
+    id: str
+    status: TranslationStatus
+    text: str | None  # only when status is "translated"
+
+
+class TranslationResponse(BaseModel):
+    run_id: str
+    language: LanguageCode
+    items: list[TranslationItemView]

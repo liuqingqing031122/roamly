@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { endpoints } from "../../api/runs";
 import type { ResultsResponse } from "../../api/types";
 import { useResults } from "../../hooks/useResults";
+import { useTranslations } from "../../hooks/useTranslations";
 import {
   countOutcomes,
   firstToShow,
@@ -22,6 +23,7 @@ import { ClaimList } from "./ClaimList";
 import { GuideText } from "./GuideText";
 import { OutcomeBadge } from "./Outcome";
 import { ResultsSummary } from "./ResultsSummary";
+import { LanguagePicker, TranslationProvider } from "./Translation";
 
 export function Results({ runId, onNotCompleted }: { runId: string; onNotCompleted: () => void }) {
   const { load, reload } = useResults(runId, onNotCompleted);
@@ -78,6 +80,7 @@ interface Selection {
 
 export function ResultsView({ results }: { results: ResultsResponse }) {
   const wide = useWide();
+  const translations = useTranslations(results.run_id);
   // On wide screens the most important detail is shown straight away; on narrow ones
   // nothing opens until the person taps a highlight.
   const [selection, setSelection] = useState<Selection | null>(() => {
@@ -156,8 +159,9 @@ export function ResultsView({ results }: { results: ResultsResponse }) {
   );
 
   return (
+    <TranslationProvider value={translations}>
     <div className="space-y-6">
-      <ResultsSummary counts={counts} results={results} />
+      <ResultsSummary counts={counts} results={results} actions={<LanguagePicker />} />
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <div className="space-y-6">
@@ -249,6 +253,7 @@ export function ResultsView({ results }: { results: ResultsResponse }) {
         </a>
       </div>
     </div>
+    </TranslationProvider>
   );
 }
 
