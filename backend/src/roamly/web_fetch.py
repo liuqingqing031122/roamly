@@ -21,6 +21,10 @@ match, `*` and `$` wildcards, Allow wins ties). A 4xx robots.txt means no rules;
 robots.txt that cannot be retrieved (5xx, timeout, network error, unsafe redirect)
 means nothing on that origin is fetched. robots.txt is requested with the same URL and
 address checks as pages. Cached pages are served without a new robots.txt check.
+
+Linked pages (Phase 1): `fetch_with_links` also returns the page's links, and accepts a
+`scope` check that every hop (including redirects) must pass, so a crawl of one
+official site never follows a redirect to another site. Discovery is in `site_crawl`.
 """
 
 import hashlib
@@ -48,7 +52,7 @@ from roamly.places import PlaceResolution
 logger = logging.getLogger(__name__)
 
 DEFAULT_CACHE_DIR = Path(".roamly_cache/pages")
-DEFAULT_USER_AGENT = "Roamly/0.1 (travel guide fact checker; single page requests)"
+DEFAULT_USER_AGENT = "Roamly/0.1 (travel guide fact checker; a few pages per site)"
 USER_AGENT_ENV = "ROAMLY_FETCH_USER_AGENT"
 # RFC 9309 requires parsing at least 500 KiB; anything beyond is ignored.
 MAX_ROBOTS_BYTES = 500 * 1024
@@ -74,6 +78,7 @@ FetchReason = Literal[
     "no_text",  # failed: the page was fetched but has no readable text
     "robots_disallowed",  # skipped: robots.txt does not allow fetching this URL
     "robots_unavailable",  # failed: robots.txt could not be retrieved, so nothing is fetched
+    "out_of_scope",  # skipped: the URL (or a redirect) leaves the official site being crawled
 ]
 
 _STATUS_BY_REASON: dict[FetchReason, FetchStatus] = {
@@ -90,6 +95,7 @@ _STATUS_BY_REASON: dict[FetchReason, FetchStatus] = {
     "no_text": "failed",
     "robots_disallowed": "skipped",
     "robots_unavailable": "failed",
+    "out_of_scope": "skipped",
 }
 
 
@@ -121,14 +127,33 @@ class PageFetch(BaseModel):
         return self
 
 
+PageRole = Literal["homepage", "linked"]
+
+
 class SourcePage(PageFetch):
-    """A fetched (or not fetched) official website of one place, for its claims."""
+    """A fetched (or not fetched) official website of one place, for its claims.
+
+    `homepage` is the website stored for the place; `linked` pages were discovered by
+    following relevant links on the same site (multi-page retrieval, `site_crawl`).
+    """
 
     place_name: str
     place_id: str | None  # "<provider>:<provider_id>", e.g. "nominatim:node/1"
     claim_ids: list[str]
     source_type: SourceType = "official_website"
     website: str | None  # the website value as stored for the place
+    page_role: PageRole = "homepage"
+    found_on: str | None = None  # linked pages: the URL of the page with the link
+    link_text: str | None = None  # linked pages: the text of the link that was followed
+    depth: int = 0  # linked pages: links followed from the homepage
+
+
+@dataclass(frozen=True)
+class PageLink:
+    """A link on a fetched page: absolute http(s) URL without fragment, and its text."""
+
+    url: str
+    text: str
 
 
 # --- URL safety -----------------------------------------------------------------
@@ -229,14 +254,26 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.title_parts: list[str] = []
+        # (href, text) of every visible <a href>, in document order.
+        self.links: list[tuple[str, str]] = []
         self._skip_depth = 0
         self._in_title = False
+        self._href: str | None = None
+        self._link_text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _SKIPPED_TAGS:
             self._skip_depth += 1
         elif tag == "title":
             self._in_title = True
+        elif tag == "a" and not self._skip_depth:
+            self._end_link()
+            values = dict(attrs)
+            if href := (values.get("href") or "").strip():
+                self._href = href
+                # An icon link has no text; its label then says where it goes.
+                label = values.get("aria-label") or values.get("title") or ""
+                self._link_text = [label] if label else []
         elif tag in _BLOCK_TAGS:
             self.parts.append("\n")
 
@@ -245,6 +282,8 @@ class _TextExtractor(HTMLParser):
             self._skip_depth = max(0, self._skip_depth - 1)
         elif tag == "title":
             self._in_title = False
+        elif tag == "a":
+            self._end_link()
         elif tag in _BLOCK_TAGS:
             self.parts.append("\n")
 
@@ -255,16 +294,57 @@ class _TextExtractor(HTMLParser):
             self.title_parts.append(data)
         else:
             self.parts.append(data)
+            if self._href is not None:
+                self._link_text.append(data)
+
+    def close(self) -> None:
+        super().close()
+        self._end_link()
+
+    def _end_link(self) -> None:
+        if self._href is not None:
+            self.links.append((self._href, " ".join(" ".join(self._link_text).split())))
+        self._href, self._link_text = None, []
+
+
+def _parse(html: str) -> _TextExtractor:
+    parser = _TextExtractor()
+    parser.feed(html)
+    parser.close()
+    return parser
 
 
 def extract_text(html: str) -> tuple[str | None, str]:
     """The page title (or None) and its readable text, one non-empty block per line."""
-    parser = _TextExtractor()
-    parser.feed(html)
-    parser.close()
+    return _text_of(_parse(html))
+
+
+def _text_of(parser: _TextExtractor) -> tuple[str | None, str]:
     lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
     title = " ".join("".join(parser.title_parts).split()) or None
     return title, "\n".join(line for line in lines if line)
+
+
+def extract_links(html: str, base_url: str) -> list[PageLink]:
+    """Links of a page as absolute http(s) URLs without fragment, first occurrence each.
+
+    Links that are not usable http(s) URLs on the default ports (mailto:, tel:,
+    javascript:, credentials, other ports) are dropped. The URLs are not fetched or
+    checked for safety here; the fetcher does that for every request.
+    """
+    return _links_of(_parse(html), base_url)
+
+
+def _links_of(parser: _TextExtractor, base_url: str) -> list[PageLink]:
+    links: dict[str, str] = {}
+    for href, text in parser.links:
+        try:
+            url = normalize_url(urljoin(base_url, href), assume_https=False)
+        except (_FetchFailure, ValueError):
+            continue
+        if not links.get(url):  # keep the first non-empty link text
+            links[url] = text
+    return [PageLink(url, text) for url, text in links.items()]
 
 
 # --- robots.txt -----------------------------------------------------------------
@@ -375,14 +455,27 @@ class WebsiteFetcher:
 
     def fetch(self, website: str) -> PageFetch:
         """Fetch one page. Expected failures are returned as a failed `PageFetch`."""
+        return self.fetch_with_links(website)[0]
+
+    def fetch_with_links(
+        self, website: str, *, scope: Callable[[str], bool] | None = None
+    ) -> tuple[PageFetch, list[PageLink]]:
+        """Fetch one page and return it with its links (none unless it was fetched).
+
+        With `scope`, every URL requested (the first one and each redirect target),
+        and the final URL of a cached page, must pass it; otherwise the result is
+        skipped with reason `out_of_scope`.
+        """
         requested: str | None = None
         try:
             requested = normalize_url(website)
             if not self.refresh and (cached := self._cache_get(requested)) is not None:
+                if scope is not None and not scope(cached["final_url"]):
+                    raise _out_of_scope(cached["final_url"])
                 return self._page(requested, from_cache=True, **cached)
-            final_url, html = self._download(requested)
+            final_url, html = self._download(requested, scope)
         except _FetchFailure as failure:
-            return PageFetch(
+            failed = PageFetch(
                 status=_STATUS_BY_REASON[failure.reason],
                 reason=failure.reason,
                 error=str(failure),
@@ -390,16 +483,19 @@ class WebsiteFetcher:
                 final_url=failure.final_url,
                 http_status=failure.http_status,
             )
+            return failed, []
         fetched_at = self._now()
         self._cache_put(requested, final_url, html, fetched_at)
         return self._page(requested, final_url=final_url, html=html, fetched_at=fetched_at)
 
-    def _download(self, url: str) -> tuple[str, str]:
+    def _download(self, url: str, scope: Callable[[str], bool] | None = None) -> tuple[str, str]:
         """Follow redirects with a safety check per hop; return the final URL and HTML."""
         started = self._clock()
         current = url
         try:
             for _ in range(MAX_REDIRECTS + 1):
+                if scope is not None and not scope(current):
+                    raise _out_of_scope(current)
                 check_public_host(current, self._resolve)
                 self._check_robots(current)
                 with self._http.stream("GET", current) as response:
@@ -507,8 +603,9 @@ class WebsiteFetcher:
         html: str,
         fetched_at: datetime,
         from_cache: bool = False,
-    ) -> PageFetch:
-        title, text = extract_text(html)
+    ) -> tuple[PageFetch, list[PageLink]]:
+        parser = _parse(html)
+        title, text = _text_of(parser)
         common: dict[str, Any] = {
             "requested_url": requested,
             "final_url": final_url,
@@ -518,18 +615,20 @@ class WebsiteFetcher:
             "from_cache": from_cache,
         }
         if not text:
-            return PageFetch(
+            no_text = PageFetch(
                 status="failed",
                 reason="no_text",
                 error="The page has no readable text (it may need JavaScript)",
                 **common,
             )
-        return PageFetch(
+            return no_text, []
+        page = PageFetch(
             status="fetched",
             text=text[:MAX_TEXT_CHARS],
             text_truncated=len(text) > MAX_TEXT_CHARS,
             **common,
         )
+        return page, _links_of(parser, final_url)
 
     # --- Cache ------------------------------------------------------------------
 
@@ -578,6 +677,10 @@ class WebsiteFetcher:
             raise
 
 
+def _out_of_scope(url: str) -> _FetchFailure:
+    return _FetchFailure("out_of_scope", f"Outside the site being crawled: {url}", final_url=url)
+
+
 def _parse_time(value: Any) -> datetime:
     parsed = datetime.fromisoformat(str(value))
     if parsed.tzinfo is None:
@@ -595,21 +698,31 @@ def fetch_official_websites(
 
     Only resolved places (automatic or manually confirmed) are fetched.
     """
-    pages = []
-    for resolution in resolutions:
-        place = resolution.place
-        info: dict[str, Any] = {
-            "place_name": resolution.place_name,
-            "place_id": f"{place.provider}:{place.provider_id}" if place else None,
-            "claim_ids": resolution.claim_ids,
-            "website": place.website if place else None,
-        }
-        if resolution.status != "resolved" or place is None:
-            fetch = PageFetch(status="skipped", reason="place_not_resolved")
-        elif not place.website:
-            fetch = PageFetch(status="skipped", reason="no_website")
-        else:
-            fetch = fetcher.fetch(place.website)
-        pages.append(SourcePage(**info, **fetch.model_dump()))
-        logger.info("%s: %s", resolution.place_name, fetch.reason or fetch.status)
-    return pages
+    return [fetch_homepage(resolution, fetcher)[0] for resolution in resolutions]
+
+
+def place_info(resolution: PlaceResolution) -> dict[str, Any]:
+    """The `SourcePage` fields that describe the place a page belongs to."""
+    place = resolution.place
+    return {
+        "place_name": resolution.place_name,
+        "place_id": f"{place.provider}:{place.provider_id}" if place else None,
+        "claim_ids": resolution.claim_ids,
+        "website": place.website if place else None,
+    }
+
+
+def fetch_homepage(
+    resolution: PlaceResolution, fetcher: WebsiteFetcher
+) -> tuple[SourcePage, list[PageLink]]:
+    """The official website of one place (fetched only if resolved) and its links."""
+    place = resolution.place
+    links: list[PageLink] = []
+    if resolution.status != "resolved" or place is None:
+        fetch = PageFetch(status="skipped", reason="place_not_resolved")
+    elif not place.website:
+        fetch = PageFetch(status="skipped", reason="no_website")
+    else:
+        fetch, links = fetcher.fetch_with_links(place.website)
+    logger.info("%s: %s", resolution.place_name, fetch.reason or fetch.status)
+    return SourcePage(**place_info(resolution), **fetch.model_dump()), links

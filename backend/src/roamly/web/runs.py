@@ -67,6 +67,8 @@ from roamly.run_pipeline import (
     create_run,
     finish_run,
     prepare_places,
+    retrieval_mode_from_env,
+    retrieval_settings,
 )
 from roamly.translation import DEFAULT_CACHE_DIR as TRANSLATION_CACHE_DIR
 from roamly.translation import TranslationCache, TranslationResult, translate_texts
@@ -187,6 +189,8 @@ def default_services() -> Services:
         search_factory=lambda cache_dir: search,
         fetcher_factory=create_fetcher,
         interactive=False,
+        # ROAMLY_RETRIEVAL: "multi-page" (default) or "single-page"; checked at startup.
+        **retrieval_settings(retrieval_mode_from_env()),
     )
 
 

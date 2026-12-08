@@ -310,6 +310,25 @@ Planned follow-ups, recorded here so that scoring is built consistently:
 - **Merged claims.** Automatic matching stays one-to-one. Scoring must handle a predicted claim that covers several expected claims explicitly and must never count it as several true positives.
 - **Two Level 1 views.** Scoring will report detection metrics (all detection matches) and strict extraction metrics (matches that also have the correct venue and claim type), as defined in the guidelines §5.
 
+**Verification evaluation (Phase 0).** `roamly-verify-eval` (`evaluation/verification_*.py`) evaluates verification on `backend/eval_data/verification_v1/`. Each case is one claim with the official page text it must be checked against, stored as a SHA-256-checked snapshot.
+
+- **Running a case.** The runner calls `extract_evidence` and `verify_claims` unchanged, on the snapshot rather than a live fetch. When a case records a place search, the runner also replays it through `resolve_places` with `FakePlaceSearch`, so a run needs no network.
+- **Human confirmation.** Confirmation is represented by the confirmed place recorded in the dataset; nothing is guessed.
+- **Unsupported claim types.** Claim types the pipeline does not support are reported as `not_checked`, without an LLM call.
+- **What is scored.** Only human-reviewed cases are scored. `--include-pending` marks a run as provisional.
+- **Outputs.** Each run writes a JSON file, holding every case's evidence, verdict, and usage together with the metrics, and a Markdown report.
+
+Metric definitions and annotation rules are in [verification evaluation](verification_evaluation.md).
+
+**Retrieval evaluation (Phase 1).** `roamly-verify-eval retrieval` chunks each case's snapshots as the pipeline does and ranks the chunks for the claim, with no LLM and no network. It reports the following, which are retrieval figures and not verdict accuracy:
+
+- hit@k: a ground-truth quote lies whole within one of the top-k chunks;
+- MRR;
+- chunk integrity;
+- mean context size.
+
+These are compared against the single-page baseline. `roamly-verify-eval run --retrieval multi-page` runs the verdict evaluation with retrieval. See [retrieval](retrieval.md).
+
 Acceptance criteria are implemented first with synthetic fixtures; live-web tests remain separate, as required by the requirements document.
 
 ## 11. Cost control
@@ -343,6 +362,7 @@ Fake clients by default in tests, an on-disk response cache, at most three verif
 | D-021 | 2026-11-29 | Generate the user report deterministically from the saved verification file, with display labels mapped from M4 results (`insufficient_evidence` shown as Unable to Verify; `not_verified` and `failed` shown separately and not counted as completed); no `Potentially Outdated` | The report must not re-judge claims; keeping "could not check" and "check failed" apart from "not enough evidence" keeps the report honest; requirements labels are used for display without changing the M4 schema |
 | D-022 | 2026-12-01 | Run the whole flow in-process from one command, saving every step in a run directory; resume by validating each saved file against its upstream file and the run's inputs, refusing on any mismatch instead of recomputing silently | Stage functions already take and return the saved models, so no subprocesses or new schemas are needed; embedded upstream data makes consistency checks exact without extra state; refusing is safer than guessing which results are still valid |
 | D-023 | 2026-12-01 | Serve a local web API that splits the run into Phase A (`prepare_places`), browser confirmation, and Phase B (`finish_run`), running phases in background threads with polling, per-run in-process locks, and status in a `web.json` beside the pipeline files; confirmations reference candidates the server saved and never accept candidate data | Reuses the CLI pipeline and its resume checks unchanged; threads and polling are enough for one local user and survive page reloads; saving search snapshots lets a choice be verified without a new Nominatim request and keeps client-supplied URLs out of the fetcher |
+| D-025 | 2026-12-08 | Phase 1 retrieval. Discover linked pages on the official host only, choosing links by visitor-information keywords with page, depth, and time limits and per-hop scope checks. Chunk the readable text on heading and data-line boundaries. Rank chunks per claim with BM25 plus claim-type topic expansion, and make one evidence call per claim over the top-k chunks with the unchanged prompt. Keep the single-page pipeline as a selectable baseline. No vector database, framework, or embeddings | Facts often live on sub-pages. Keyword links and BM25 are small, deterministic, offline-testable, and need no model download or paid API. Topic words bridge the most common English-to-Portuguese gap. Excerpt validation per retrieved chunk keeps every citation on the page that holds it. A `Retriever` protocol leaves room for embeddings once a reviewed baseline shows they are needed |
 | D-024 | 2026-12-02 | Build the browser UI as a React + TypeScript single-page app with Vite, Tailwind CSS, and React Router, using native `fetch`, a small typed client, and plain hooks for polling; serve it in development behind Vite's `/api` proxy | The API already exposes everything as JSON, so a static SPA needs no server-side rendering; a typed client and hooks cover one page of polling without a state or query library; the proxy keeps a single origin, so the API needs no CORS and its local-only Host check still applies |
 
 ## 13. Open questions

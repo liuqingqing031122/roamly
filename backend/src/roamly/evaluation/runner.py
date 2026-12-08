@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class _UsageRecorder:
+class UsageRecorder:
     """Wraps an `LLMClient` to count calls and tokens without changing the pipeline."""
 
     client: LLMClient
@@ -131,7 +131,7 @@ def _select_cases(cases: list[EvalCase], case_ids: Sequence[str] | None) -> list
 
 
 def _run_case(case: EvalCase, client: LLMClient, cache: ExtractionCache | None) -> CasePrediction:
-    recorder = _UsageRecorder(client)
+    recorder = UsageRecorder(client)
     start = time.perf_counter()
     result = None
     error = None

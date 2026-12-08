@@ -10,6 +10,12 @@ that the claim is true; verification is M4.
 
 Long pages are split into overlapping chunks on line boundaries, one LLM call each,
 so no part of the text is silently dropped.
+
+Multi-page retrieval (Phase 1, `extract_evidence_retrieved`): for each claim, every
+fetched page of its place (homepage and linked pages) is split into evidence chunks,
+the top-k chunks for the claim are retrieved (BM25), and one LLM call with the same
+prompt selects excerpts from those chunks only. Each excerpt must occur in one
+retrieved chunk, and its evidence points to that chunk's page.
 """
 
 import hashlib
@@ -24,6 +30,7 @@ from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ValidationError, model_validator
 
+from roamly.chunking import Chunk, chunk_page
 from roamly.domain import Claim, Evidence
 from roamly.evidence_prompt import (
     EVIDENCE_PROMPT_VERSION,
@@ -32,6 +39,14 @@ from roamly.evidence_prompt import (
 )
 from roamly.extraction import find_excerpt
 from roamly.llm import LLMClient, LLMError
+from roamly.retrieval import (
+    RetrievalSettings,
+    RetrievalTrace,
+    Retriever,
+    build_query,
+    create_retriever,
+    trace_of,
+)
 from roamly.web_fetch import FetchReason, SourcePage, SourceType
 
 logger = logging.getLogger(__name__)
@@ -96,6 +111,8 @@ class ClaimEvidence(BaseModel):
     source_url: str | None = None  # the page's final URL
     fetched_at: AwareDatetime | None = None
     evidence: list[Evidence] = []
+    # Multi-page retrieval only: the pages searched and the chunks retrieved.
+    retrieval: RetrievalTrace | None = None
 
     @model_validator(mode="after")
     def check_consistency(self) -> Self:
@@ -381,3 +398,158 @@ def _to_evidence(claim_id: str, number: int, excerpt: str, page: SourcePage) -> 
         content_excerpt=excerpt,
         retrieved_at=page.fetched_at,
     )
+
+
+# --- Multi-page retrieval (Phase 1) ---------------------------------------------
+
+
+def extract_evidence_retrieved(
+    claims: list[Claim],
+    pages: list[SourcePage],
+    client: LLMClient,
+    cache: EvidenceCache | None = None,
+    *,
+    settings: RetrievalSettings,
+    retriever: Retriever | None = None,
+) -> tuple[list[ClaimEvidence], list[EvidenceIssue]]:
+    """One `ClaimEvidence` per claim (in claim order), from the top-k chunks of all of
+    the claim's fetched pages; and the rejected LLM output.
+
+    - No fetched page: `page_unavailable` with the first page's reason, as before.
+    - No chunk matches the claim: `none_found` without an LLM call.
+    - Otherwise one LLM call with the retrieved chunks, in page order, separated by a
+      blank line. An excerpt is accepted only if it occurs within one retrieved chunk.
+
+    `source_url` and `fetched_at` of the record describe the homepage; every evidence
+    item carries the URL of the page it was copied from.
+    """
+    retriever = retriever or create_retriever(settings)
+    chunks_by_page: dict[int, list[Chunk]] = {}
+    results: list[ClaimEvidence] = []
+    issues: list[EvidenceIssue] = []
+    for claim in claims:
+        claim_pages = [p for p in pages if claim.id in p.claim_ids]
+        fetched = [p for p in claim_pages if p.status == "fetched" and p.text]
+        if not fetched:
+            first = claim_pages[0] if claim_pages else None
+            results.append(_unavailable(claim, (first.reason if first else None) or "no_page"))
+            continue
+        for page in fetched:
+            if id(page) not in chunks_by_page:
+                assert page.final_url is not None
+                chunks_by_page[id(page)] = chunk_page(
+                    text=page.text,
+                    source_url=page.final_url,
+                    page_title=page.title,
+                    place_name=page.place_name,
+                    settings=settings.chunking,
+                )
+        record, claim_issues = _extract_retrieved(
+            claim, fetched, chunks_by_page, client, cache, settings, retriever
+        )
+        results.append(record)
+        issues += claim_issues
+    return results, issues
+
+
+def _extract_retrieved(
+    claim: Claim,
+    pages: list[SourcePage],
+    chunks_by_page: dict[int, list[Chunk]],
+    client: LLMClient,
+    cache: EvidenceCache | None,
+    settings: RetrievalSettings,
+    retriever: Retriever,
+) -> tuple[ClaimEvidence, list[EvidenceIssue]]:
+    home = pages[0]
+    chunks = [chunk for page in pages for chunk in chunks_by_page[id(page)]]
+    query = build_query(
+        claim.normalized_statement,
+        claim.claim_type,
+        claim.scope,
+        expansion=settings.query_expansion,
+        expansion_weight=settings.expansion_weight,
+    )
+    hits = retriever.retrieve(query, chunks, settings.top_k)
+    searched = [p.final_url for p in pages if p.final_url]
+
+    def record(**fields: Any) -> ClaimEvidence:
+        evidence_by_chunk = fields.pop("evidence_by_chunk", None)
+        return ClaimEvidence(
+            claim_id=claim.id,
+            place_name=claim.place_name,
+            source_type=home.source_type,
+            source_url=home.final_url,
+            fetched_at=home.fetched_at,
+            retrieval=trace_of(settings, query, searched, len(chunks), hits, evidence_by_chunk),
+            **fields,
+        )
+
+    if not hits:
+        return record(status="none_found"), []
+
+    # Chunks in page order, so the model reads them as they appear on the site.
+    position = {chunk.chunk_id: n for n, chunk in enumerate(chunks)}
+    ordered = sorted((hit.chunk for hit in hits), key=lambda c: position[c.chunk_id])
+    try:
+        output = _call([claim], "\n\n".join(c.text for c in ordered), client, cache)
+    except LLMError as exc:
+        return record(status="failed", reason="llm_error", error=f"LLM call failed: {exc}"), []
+
+    issues: list[EvidenceIssue] = []
+
+    def issue(claim_id: str, reason: IssueReason, excerpt: str | None = None) -> None:
+        issues.append(
+            EvidenceIssue(
+                place_name=claim.place_name, claim_id=claim_id, excerpt=excerpt, reason=reason
+            )
+        )
+
+    accepted: list[tuple[str, Chunk]] = []
+    answered = False
+    for result in output.results:
+        if result.claim_id != claim.id:
+            issue(result.claim_id, "unknown_claim_id")
+            continue
+        answered = True
+        for excerpt in result.excerpts:
+            located = _locate(excerpt, ordered)
+            if located is None:
+                issue(claim.id, "excerpt_not_found", excerpt)
+            elif any(
+                span == located[0] and chunk.source_url == located[1].source_url
+                for span, chunk in accepted
+            ):
+                issue(claim.id, "duplicate", excerpt)
+            elif len(accepted) >= MAX_EXCERPTS_PER_CLAIM:
+                issue(claim.id, "too_many_excerpts", excerpt)
+            else:
+                accepted.append(located)
+
+    if not answered:
+        return record(
+            status="failed",
+            reason="missing_from_response",
+            error="The LLM returned no result for this claim",
+        ), issues
+
+    page_by_url = {page.final_url: page for page in reversed(pages)}
+    evidence: list[Evidence] = []
+    evidence_by_chunk: dict[str, list[str]] = {}
+    for number, (span, chunk) in enumerate(accepted, start=1):
+        item = _to_evidence(claim.id, number, span, page_by_url[chunk.source_url])
+        evidence.append(item)
+        evidence_by_chunk.setdefault(chunk.chunk_id, []).append(item.id)
+    return record(
+        status="found" if evidence else "none_found",
+        evidence=evidence,
+        evidence_by_chunk=evidence_by_chunk,
+    ), issues
+
+
+def _locate(excerpt: str, chunks: list[Chunk]) -> tuple[str, Chunk] | None:
+    """The exact span of the excerpt in the first chunk that contains it."""
+    for chunk in chunks:
+        if (span := find_excerpt(chunk.text, excerpt)) is not None:
+            return span, chunk
+    return None

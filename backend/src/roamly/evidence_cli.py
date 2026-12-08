@@ -30,6 +30,7 @@ from roamly.evidence import (
 )
 from roamly.evidence_prompt import EVIDENCE_PROMPT_VERSION
 from roamly.llm.deepseek import DeepSeekClient
+from roamly.retrieval import RetrievalSettings
 from roamly.web_fetch_cli import SourcePageFile
 
 EVIDENCE_FORMAT_VERSION = 1
@@ -50,6 +51,8 @@ class EvidenceFile(BaseModel):
     pages: SourcePageFile
     claims: list[ClaimEvidence]
     issues: list[EvidenceIssue]
+    # Multi-page retrieval settings; None for single-page extraction (the baseline).
+    retrieval: RetrievalSettings | None = None
 
 
 def read_pages_file(path: Path) -> SourcePageFile:

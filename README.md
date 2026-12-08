@@ -47,6 +47,23 @@ Roamly will use **AI-assisted development** where useful for scaffolding, implem
 
 A small manually labelled dataset will cover supported claims, contradictions, insufficient evidence, ambiguous places, and stale information. Initial metrics will include extraction precision/recall, evidence relevance, verdict accuracy, citation support, and failure analysis. Results will be published only after tests have been run.
 
+**Verification baseline (Phase 0).** `backend/eval_data/verification_v1/` holds 26 claim-verification cases checked against frozen official-page snapshots. `uv run roamly-verify-eval check` validates the dataset offline. `uv run roamly-verify-eval run` scores the reviewed cases and reports:
+
+- verdict accuracy and a confusion matrix;
+- the unable-to-verify rate;
+- evidence and citation metrics;
+- place-resolution outcomes;
+- tokens and latency.
+
+Every case is pending human review, so no baseline numbers exist yet. See [verification evaluation](docs/verification_evaluation.md).
+
+**Multi-page retrieval (Phase 1).** Roamly now also reads relevant linked pages of each official site, such as hours, tickets, and FAQ pages. Discovery stays on the same host and respects robots.txt and the existing safety checks. The pages are split into evidence chunks, and BM25 retrieves the best chunks for each claim. Citations point to the page that holds the evidence.
+
+- `--retrieval single-page` keeps the original homepage-only pipeline as the baseline.
+- `uv run roamly-verify-eval retrieval` measures retrieval offline, with no LLM calls.
+
+See [retrieval](docs/retrieval.md).
+
 ## Documentation
 
 See [MVP requirements](docs/requirements.md) for user stories, acceptance criteria, constraints, and the initial delivery plan.

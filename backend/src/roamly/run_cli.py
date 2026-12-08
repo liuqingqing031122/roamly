@@ -1,11 +1,16 @@
 """Command-line entry point: run every step from a guide to a Markdown report.
 
     roamly-run guide.txt --destination "Porto, Portugal" [--run-dir DIR] [--resume]
+               [--retrieval multi-page|single-page]
 
 Each step's output is saved in the run directory (default:
 `.roamly_runs/<UTC time>-<guide name>/`), so a stopped run can be continued with
 `--resume`. Place confirmation is interactive; without a terminal the run stops before
 any website is fetched.
+
+Retrieval: "multi-page" (default, or ROAMLY_RETRIEVAL) also reads relevant linked pages
+of each official site and retrieves the best chunks per claim; "single-page" reads only
+the homepage, as before Phase 1, and serves as the comparison baseline.
 
 Exit codes: 0 completed (the report was saved; single claims may still be Not
 Verified or Verification Failed); 1 error, with earlier files kept; 3 place
@@ -13,6 +18,7 @@ confirmation cancelled; 4 places need confirmation but there is no terminal.
 """
 
 import argparse
+import dataclasses
 import logging
 import sys
 from collections.abc import Sequence
@@ -23,11 +29,15 @@ from roamly.cli import create_client_from_env
 from roamly.places_cli import create_search_from_env
 from roamly.report import summarize
 from roamly.run_pipeline import (
+    RETRIEVAL_ENV,
+    RETRIEVAL_MODES,
     ConfirmationCancelled,
     ConfirmationRequired,
     RunError,
     Services,
     default_run_dir,
+    retrieval_mode_from_env,
+    retrieval_settings,
     run_pipeline,
 )
 from roamly.web_fetch_cli import create_fetcher
@@ -43,6 +53,7 @@ def default_services() -> Services:
         search_factory=create_search_from_env,
         fetcher_factory=create_fetcher,
         interactive=sys.stdin.isatty(),
+        **retrieval_settings(retrieval_mode_from_env()),
     )
 
 
@@ -68,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-cache", action="store_true", help="do not read or write any step's cache"
     )
+    parser.add_argument(
+        "--retrieval",
+        choices=RETRIEVAL_MODES,
+        help=f"multi-page (default, or {RETRIEVAL_ENV}) or single-page (homepage only, "
+        "the baseline); a resumed run must use the mode it was made with",
+    )
     return parser
 
 
@@ -79,7 +96,13 @@ def main(argv: Sequence[str] | None = None, services: Services | None = None) ->
     # Progress lines only; HTTP request logs and token counts stay hidden.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 
-    services = services or default_services()
+    try:
+        services = services or default_services()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    if args.retrieval is not None:
+        services = dataclasses.replace(services, **retrieval_settings(args.retrieval))
     run_dir = args.run_dir or default_run_dir(args.guide, datetime.now(UTC))
     print(f"Run directory: {run_dir}")
     try:

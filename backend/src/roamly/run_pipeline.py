@@ -22,6 +22,12 @@ written again.
 
 Place confirmation needs a person: places that are not resolved are never fetched,
 and without an interactive terminal the run stops before fetching.
+
+Retrieval mode (Phase 1): with `Services.crawl` and `Services.retrieval` set
+("multi-page"), step 4 also fetches relevant linked pages of each official site and
+step 5 retrieves the top-k chunks of all of a place's pages for each claim. Without
+them ("single-page", the baseline), only the homepage is read, as before. The settings
+are saved in pages.json and evidence.json, and resuming with other settings is refused.
 """
 
 import hashlib
@@ -39,7 +45,7 @@ from pydantic import AwareDatetime, BaseModel, ValidationError
 from roamly.cli import PROVIDER_ENV, CLIError, read_source_text
 from roamly.evaluation.predictions import write_json_file
 from roamly.evidence import DEFAULT_CACHE_DIR as EVIDENCE_CACHE_DIR
-from roamly.evidence import EvidenceCache, extract_evidence
+from roamly.evidence import EvidenceCache, extract_evidence, extract_evidence_retrieved
 from roamly.evidence_cli import EvidenceFile
 from roamly.evidence_prompt import EVIDENCE_PROMPT_VERSION
 from roamly.extraction import ExtractionResult, find_excerpt
@@ -52,6 +58,8 @@ from roamly.places_cli import PlaceResolutionFile
 from roamly.places_confirm import Cancelled, Session, confirm_places, pending_places
 from roamly.places_nominatim import DEFAULT_CACHE_DIR as PLACES_CACHE_DIR
 from roamly.report import ReportError, render_report
+from roamly.retrieval import RetrievalSettings
+from roamly.site_crawl import CrawlSettings, fetch_official_sites
 from roamly.verification import DEFAULT_CACHE_DIR as VERIFICATION_CACHE_DIR
 from roamly.verification import VerificationCache, verify_claims
 from roamly.verification_cli import VerificationFile
@@ -61,6 +69,9 @@ from roamly.web_fetch import WebsiteFetcher, fetch_official_websites
 from roamly.web_fetch_cli import SourcePageFile
 
 EXTRACTION_CACHE_DIR = Path(".roamly_cache/extractions")  # as in `roamly-extract`
+RETRIEVAL_ENV = "ROAMLY_RETRIEVAL"
+RetrievalMode = Literal["multi-page", "single-page"]
+RETRIEVAL_MODES: tuple[RetrievalMode, ...] = ("multi-page", "single-page")
 DEFAULT_RUNS_DIR = Path(".roamly_runs")
 RUN_FORMAT_VERSION = 1
 
@@ -155,6 +166,24 @@ class Services:
     interactive: bool = True
     # Compared on resume with the LLM recorded for each LLM step; needs no API key.
     configured_llm: Callable[[], LLMIdentity] = configured_llm_from_env
+    # Multi-page retrieval; both None reads only the homepage (the single-page baseline).
+    crawl: CrawlSettings | None = None
+    retrieval: RetrievalSettings | None = None
+
+
+def retrieval_settings(mode: RetrievalMode) -> dict[str, Any]:
+    """`Services` fields for a retrieval mode, with the default limits."""
+    if mode == "multi-page":
+        return {"crawl": CrawlSettings(), "retrieval": RetrievalSettings()}
+    return {"crawl": None, "retrieval": None}
+
+
+def retrieval_mode_from_env() -> RetrievalMode:
+    """ROAMLY_RETRIEVAL: "multi-page" (default) or "single-page"."""
+    value = os.environ.get(RETRIEVAL_ENV, "").strip() or "multi-page"
+    if value not in RETRIEVAL_MODES:
+        raise ValueError(f"{RETRIEVAL_ENV} must be one of {', '.join(RETRIEVAL_MODES)}")
+    return value  # type: ignore[return-value]
 
 
 @dataclass
@@ -395,13 +424,18 @@ class _Run:
             4,
             PAGES_FILE,
             SourcePageFile,
-            check=lambda p: _check_embedded(p.places, confirmed, CONFIRMED_FILE),
+            check=lambda p: (
+                _check_embedded(p.places, confirmed, CONFIRMED_FILE)
+                or _check_setting("discovery settings", p.crawl, self.services.crawl)
+            ),
             compute=lambda: self._fetch(confirmed),
         )
         counts = Counter(p.status for p in pages.pages)
+        linked = sum(p.page_role == "linked" for p in pages.pages)
         self.say(
             f"      {len(pages.pages)} pages ({counts['fetched']} fetched, "
-            f"{counts['skipped']} skipped, {counts['failed']} failed)"
+            f"{counts['skipped']} skipped, {counts['failed']} failed"
+            + (f"; {linked} linked pages)" if pages.crawl else ")")
         )
 
         evidence = self._step(
@@ -410,6 +444,7 @@ class _Run:
             EvidenceFile,
             check=lambda e: (
                 _check_embedded(e.pages, pages, PAGES_FILE)
+                or _check_setting("retrieval settings", e.retrieval, self.services.retrieval)
                 or _check_prompt(e.prompt_version, EVIDENCE_PROMPT_VERSION)
                 or _check_llm(_recorded_llm(e.model_settings), self._configured_llm())
             ),
@@ -496,22 +531,34 @@ class _Run:
             fetcher = self.services.fetcher_factory(cache_dir, False)
         except (CLIError, ValueError) as exc:
             raise StageError(4, str(exc)) from exc
+        if self.services.crawl is None:
+            return SourcePageFile(
+                places=confirmed, pages=fetch_official_websites(confirmed.resolutions, fetcher)
+            )
+        pages, log = fetch_official_sites(confirmed.resolutions, fetcher, self.services.crawl)
         return SourcePageFile(
-            places=confirmed, pages=fetch_official_websites(confirmed.resolutions, fetcher)
+            places=confirmed, pages=pages, crawl=self.services.crawl, crawl_log=log
         )
 
     def _extract_evidence(self, pages: SourcePageFile) -> EvidenceFile:
         client = self._llm(5)
         cache = EvidenceCache(EVIDENCE_CACHE_DIR, client.settings) if self.use_cache else None
-        claims, issues = extract_evidence(
-            pages.places.extraction.claims, pages.pages, client, cache
-        )
+        retrieval = self.services.retrieval
+        if retrieval is None:
+            claims, issues = extract_evidence(
+                pages.places.extraction.claims, pages.pages, client, cache
+            )
+        else:
+            claims, issues = extract_evidence_retrieved(
+                pages.places.extraction.claims, pages.pages, client, cache, settings=retrieval
+            )
         return EvidenceFile(
             prompt_version=EVIDENCE_PROMPT_VERSION,
             model_settings=dict(client.settings),
             pages=pages,
             claims=claims,
             issues=issues,
+            retrieval=retrieval,
         )
 
     def _verify(self, evidence: EvidenceFile) -> VerificationFile:
@@ -691,6 +738,19 @@ def _check_llm(recorded: LLMIdentity | None, configured: LLMIdentity) -> str | N
             f"({PROVIDER_ENV} / {MODEL_ENV})"
         )
     return None
+
+
+def _check_setting(name: str, saved: BaseModel | None, current: BaseModel | None) -> str | None:
+    """Settings must match; None means the single-page baseline."""
+    if saved == current:
+        return None
+    mode = {True: "single-page", False: "multi-page"}
+    if (saved is None) != (current is None):
+        return (
+            f"was made in {mode[saved is None]} retrieval mode, but the current mode is "
+            f"{mode[current is None]} (--retrieval / {RETRIEVAL_ENV})"
+        )
+    return f"was made with other {name}"
 
 
 def _check_prompt(saved: str, current: str) -> str | None:

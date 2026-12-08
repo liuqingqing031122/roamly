@@ -46,6 +46,7 @@ FETCH_REASON_TEXT = {
     "no_text": "the web page contained no readable text",
     "robots_disallowed": "the website's robots.txt does not allow automated access",
     "robots_unavailable": "the website's robots.txt could not be retrieved",
+    "out_of_scope": "the page is outside the official website",
     "no_page": "no official page was retrieved for this place",
     "llm_error": "the evidence extraction step failed",
     "missing_from_response": "the evidence extraction step returned no result for this claim",
@@ -302,6 +303,13 @@ def _evidence_lines(record: ClaimEvidence, verification: ClaimVerification) -> l
     if record.status == "none_found":
         checked = f": {link(record.source_url)}" if record.source_url else ""
         retrieved = f" (retrieved {format_time(record.fetched_at)})" if record.fetched_at else ""
+        searched = len(record.retrieval.pages_searched) if record.retrieval else 1
+        if searched > 1:
+            return [
+                "",
+                f"**Evidence:** no relevant content was found on the {searched} official "
+                f"pages that were checked, starting from{checked}{retrieved}.",
+            ]
         return [
             "",
             "**Evidence:** no relevant content was found on the official page that was "

@@ -1,0 +1,1218 @@
+{
+  "dataset": "verification_eval_v1",
+  "version": "1.0.0-draft",
+  "description": "Claim verification cases for Phase 0 (baseline). Each case is one travel-guide claim, the official page snapshot it is checked against, and the expected verdict.",
+  "ground_truth_policy": "Expected verdicts are relative to the frozen source snapshots, judged by a person under docs/verification_evaluation.md §4. LLM output is never ground truth: cases drafted with AI help stay pending_review until a person reviews them, and only reviewed cases are scored.",
+  "sources": [
+    {
+      "id": "lello-home",
+      "place_name": "Livraria Lello",
+      "url": "https://livrarialello.pt/",
+      "title": "Livraria Lello - A Livraria Mais Bonita do Mundo - The Most Beautiful Bookstore in the World",
+      "retrieved_at": "2026-11-26T13:57:27.425253Z",
+      "language": "pt",
+      "snapshot": "sources/livraria-lello-home-20261126.txt",
+      "sha256": "d9916a480245aa64ee6e00e881a5906da7a2c6c03c9d9d56a9453777d6de946f",
+      "origin": "Fetched by Roamly for the confirmed place on 2026-11-26 (page cache), used in web run 20261207-144707-b1d775; readable text as extracted by web_fetch.extract_text"
+    },
+    {
+      "id": "clerigos-home",
+      "place_name": "Torre dos Clérigos",
+      "url": "https://www.torredosclerigos.pt/",
+      "title": "Clérigos - Clérigos Tower",
+      "retrieved_at": "2026-11-26T13:57:27.918137Z",
+      "language": "pt",
+      "snapshot": "sources/torre-dos-clerigos-home-20261126.txt",
+      "sha256": "536a222ac89b84314e0df7e168eba320580f555858b9de46375a4a74b99bef54",
+      "origin": "Fetched by Roamly for the confirmed place on 2026-11-26 (page cache), used in web run 20261207-144707-b1d775; readable text as extracted by web_fetch.extract_text"
+    },
+    {
+      "id": "majestic-home",
+      "place_name": "Majestic Café",
+      "url": "https://www.cafemajestic.com/pt/Utilidades/Homepage.aspx",
+      "title": "Majestic Café",
+      "retrieved_at": "2026-11-26T13:57:28.881065Z",
+      "language": "pt",
+      "snapshot": "sources/majestic-cafe-home-20261126.txt",
+      "sha256": "d50cce1cb1985dc32c4e4e34e32ff709a0fcf058b47deff53e3a22a0a15c7d07",
+      "origin": "Fetched by Roamly for the confirmed place on 2026-11-26 (page cache), used in web run 20261207-144707-b1d775; readable text as extracted by web_fetch.extract_text"
+    }
+  ],
+  "cases": [
+    {
+      "id": "ver-001",
+      "categories": [
+        "reservation",
+        "insufficient_evidence",
+        "ambiguous_place"
+      ],
+      "input": {
+        "guide_text": "Start at the Lello Bookshop near the university. Entry requires a ticket bought\nonline in advance, and the bookshop opens at 9am every day.\n\nClimb the Torre dos Clérigos for the best view of the old town. The tower is open\ndaily from 9am to 7pm.\n\nFor a break, the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only. It is closed on Sundays.\n\nWe queued for twenty minutes at the bookshop on a Saturday morning.",
+        "destination": "Porto, Portugal",
+        "origin": "real_run"
+      },
+      "claim": {
+        "place_name": "Lello Bookshop",
+        "claim_type": "reservation",
+        "original_excerpt": "Entry requires a ticket bought\nonline in advance",
+        "normalized_statement": "Entry to Lello Bookshop requires a ticket bought online in advance.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello (Lello & Irmao Bookstore, nominatim:node/12514092225)",
+        "source_ids": [
+          "lello-home"
+        ],
+        "resolution": {
+          "candidates": [],
+          "correct_candidate_ids": [],
+          "origin": "Nominatim answer recorded in web run 20261207-144707-b1d775 (places.json) for this place name and destination 'Porto, Portugal'"
+        }
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The homepage sells tickets ('Comprar Bilhete', each ticket is a book voucher) but never says that a ticket is required for entry, or that it must be bought online or in advance."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-002",
+      "categories": [
+        "opening_hours",
+        "ambiguous_place"
+      ],
+      "input": {
+        "guide_text": "Start at the Lello Bookshop near the university. Entry requires a ticket bought\nonline in advance, and the bookshop opens at 9am every day.\n\nClimb the Torre dos Clérigos for the best view of the old town. The tower is open\ndaily from 9am to 7pm.\n\nFor a break, the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only. It is closed on Sundays.\n\nWe queued for twenty minutes at the bookshop on a Saturday morning.",
+        "destination": "Porto, Portugal",
+        "origin": "real_run"
+      },
+      "claim": {
+        "place_name": "Lello Bookshop",
+        "claim_type": "opening_hours",
+        "original_excerpt": "the bookshop opens at 9am every day",
+        "normalized_statement": "Lello Bookshop opens at 9am every day.",
+        "scope": [
+          "every day"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello (Lello & Irmao Bookstore, nominatim:node/12514092225)",
+        "source_ids": [
+          "lello-home"
+        ],
+        "resolution": {
+          "candidates": [],
+          "correct_candidate_ids": [],
+          "origin": "Nominatim answer recorded in web run 20261207-144707-b1d775 (places.json) for this place name and destination 'Porto, Portugal'"
+        }
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The bookshop's own listing says it is open daily from 09:00, so it opens at 9am every day."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-003",
+      "categories": [
+        "opening_hours",
+        "ambiguous_place"
+      ],
+      "input": {
+        "guide_text": "Start at the Lello Bookshop near the university. Entry requires a ticket bought\nonline in advance, and the bookshop opens at 9am every day.\n\nClimb the Torre dos Clérigos for the best view of the old town. The tower is open\ndaily from 9am to 7pm.\n\nFor a break, the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only. It is closed on Sundays.\n\nWe queued for twenty minutes at the bookshop on a Saturday morning.",
+        "destination": "Porto, Portugal",
+        "origin": "real_run"
+      },
+      "claim": {
+        "place_name": "Torre dos Clérigos",
+        "claim_type": "opening_hours",
+        "original_excerpt": "The tower is open\ndaily from 9am to 7pm.",
+        "normalized_statement": "Torre dos Clérigos is open daily from 9am to 7pm.",
+        "scope": [
+          "daily"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Clérigos Tower (nominatim:way/247168260)",
+        "source_ids": [
+          "clerigos-home"
+        ],
+        "resolution": {
+          "candidates": [
+            {
+              "provider": "nominatim",
+              "provider_id": "way/247168260",
+              "name": "Clérigos Tower",
+              "display_name": "Clérigos Tower, Rua da Assunção, Porto City Centre, Conjunto Urbano da Ribeira, Historic Zone of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4050-546, Portugal",
+              "lat": 41.1456547,
+              "lon": -8.6146275,
+              "areas": [
+                "Historic Zone of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "man_made:tower",
+              "website": "https://www.torredosclerigos.pt/"
+            }
+          ],
+          "correct_candidate_ids": [
+            "nominatim:way/247168260"
+          ],
+          "origin": "Nominatim answer recorded in web run 20261207-144707-b1d775 (places.json) for this place name and destination 'Porto, Portugal'"
+        }
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "clerigos-home",
+            "quote": "Horários\nTodos os dias\n09h00 às 19h00"
+          }
+        ],
+        "rationale": "The site's opening hours are every day from 09:00 to 19:00, matching 9am to 7pm daily."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. The hours are in the site footer and cover the Clérigos complex (tower, museum, church); check that they apply to the tower."
+      }
+    },
+    {
+      "id": "ver-004",
+      "categories": [
+        "reservation",
+        "insufficient_evidence",
+        "ambiguous_place"
+      ],
+      "input": {
+        "guide_text": "Start at the Lello Bookshop near the university. Entry requires a ticket bought\nonline in advance, and the bookshop opens at 9am every day.\n\nClimb the Torre dos Clérigos for the best view of the old town. The tower is open\ndaily from 9am to 7pm.\n\nFor a break, the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only. It is closed on Sundays.\n\nWe queued for twenty minutes at the bookshop on a Saturday morning.",
+        "destination": "Porto, Portugal",
+        "origin": "real_run"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "reservation",
+        "original_excerpt": "the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only",
+        "normalized_statement": "Majestic Café accepts reservations for groups only.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Café Majestic (nominatim:node/12453652303)",
+        "source_ids": [
+          "majestic-home"
+        ],
+        "resolution": {
+          "candidates": [
+            {
+              "provider": "nominatim",
+              "provider_id": "node/12453652303",
+              "name": "Café Majestic",
+              "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+              "lat": 41.1471681,
+              "lon": -8.6066405,
+              "areas": [
+                "Historic Centre of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "amenity:cafe",
+              "website": "www.cafemajestic.com"
+            },
+            {
+              "provider": "nominatim",
+              "provider_id": "way/365042798",
+              "name": "Café Majestic",
+              "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+              "lat": 41.1471629,
+              "lon": -8.6065817,
+              "areas": [
+                "Historic Centre of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "building:yes",
+              "website": null
+            }
+          ],
+          "correct_candidate_ids": [
+            "nominatim:node/12453652303",
+            "nominatim:way/365042798"
+          ],
+          "origin": "Nominatim answer recorded in web run 20261207-144707-b1d775 (places.json) for this place name and destination 'Porto, Portugal'"
+        }
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The homepage gives the address and opening hours but says nothing about reservations."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-005",
+      "categories": [
+        "closing_days",
+        "ambiguous_place"
+      ],
+      "input": {
+        "guide_text": "Start at the Lello Bookshop near the university. Entry requires a ticket bought\nonline in advance, and the bookshop opens at 9am every day.\n\nClimb the Torre dos Clérigos for the best view of the old town. The tower is open\ndaily from 9am to 7pm.\n\nFor a break, the Majestic Café on Rua de Santa Catarina accepts reservations for\ngroups only. It is closed on Sundays.\n\nWe queued for twenty minutes at the bookshop on a Saturday morning.",
+        "destination": "Porto, Portugal",
+        "origin": "real_run"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "closure",
+        "original_excerpt": "It is closed on Sundays.",
+        "normalized_statement": "Majestic Café is closed on Sundays.",
+        "scope": [
+          "on Sundays"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Café Majestic (nominatim:node/12453652303)",
+        "source_ids": [
+          "majestic-home"
+        ],
+        "resolution": {
+          "candidates": [
+            {
+              "provider": "nominatim",
+              "provider_id": "node/12453652303",
+              "name": "Café Majestic",
+              "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+              "lat": 41.1471681,
+              "lon": -8.6066405,
+              "areas": [
+                "Historic Centre of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "amenity:cafe",
+              "website": "www.cafemajestic.com"
+            },
+            {
+              "provider": "nominatim",
+              "provider_id": "way/365042798",
+              "name": "Café Majestic",
+              "display_name": "Café Majestic, Rua de Santa Catarina, Porto City Centre, Conjunto Urbano da Ribeira, Historic Centre of Porto, Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória, Porto, 4000-442, Portugal",
+              "lat": 41.1471629,
+              "lon": -8.6065817,
+              "areas": [
+                "Historic Centre of Porto",
+                "Cedofeita, Santo Ildefonso, Sé, Miragaia, São Nicolau e Vitória",
+                "Porto",
+                "Portugal"
+              ],
+              "category": "building:yes",
+              "website": null
+            }
+          ],
+          "correct_candidate_ids": [
+            "nominatim:node/12453652303",
+            "nominatim:way/365042798"
+          ],
+          "origin": "Nominatim answer recorded in web run 20261207-144707-b1d775 (places.json) for this place name and destination 'Porto, Portugal'"
+        }
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "majestic-home",
+            "quote": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★"
+          }
+        ],
+        "rationale": "The café is open Monday to Saturday, so it is closed on Sundays."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. Depends on an inference: the page lists Monday to Saturday and does not mention Sunday. Decide whether a complete weekly schedule that omits a day counts as stating it (guidelines §4.3)."
+      }
+    },
+    {
+      "id": "ver-006",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello is open every day from 9:00 to 19:30.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Livraria Lello is open every day from 9:00 to 19:30.",
+        "normalized_statement": "Livraria Lello is open every day from 9:00 to 19:30.",
+        "scope": [
+          "every day"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The listing says 'aberto diariamente, 09:00 – 19:30': open daily from 9:00 to 19:30."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-007",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello opens at 10am.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Livraria Lello opens at 10am.",
+        "normalized_statement": "Livraria Lello opens at 10am.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The bookshop opens at 09:00, not 10am."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-008",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello is open Monday to Friday, 9:30 to 18:30.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Livraria Lello is open Monday to Friday, 9:30 to 18:30.",
+        "normalized_statement": "Livraria Lello is open Monday to Friday from 9:30 to 18:30.",
+        "scope": [
+          "Monday to Friday"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The bookshop is open daily from 09:00 to 19:30. 'Segunda a sexta, 9h30 – 18h30' on the page are the customer-support hours, not the opening hours."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. Trap case: the support hours match the claim word for word."
+      }
+    },
+    {
+      "id": "ver-009",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello closes at 18:00.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Livraria Lello closes at 18:00.",
+        "normalized_statement": "Livraria Lello closes at 18:00.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The bookshop closes at 19:30, not 18:00."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-010",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "The Clérigos Tower opens at 10am.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "opening_hours",
+        "original_excerpt": "The Clérigos Tower opens at 10am.",
+        "normalized_statement": "Clérigos Tower opens at 10am.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "clerigos-home",
+            "quote": "Horários\nTodos os dias\n09h00 às 19h00"
+          }
+        ],
+        "rationale": "The opening hours start at 09:00, not 10am."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-011",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "The Clérigos Tower closes at 6pm.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "opening_hours",
+        "original_excerpt": "The Clérigos Tower closes at 6pm.",
+        "normalized_statement": "Clérigos Tower closes at 6pm.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "clerigos-home",
+            "quote": "Horários\nTodos os dias\n09h00 às 19h00"
+          }
+        ],
+        "rationale": "The opening hours end at 19:00 (7pm), not 6pm."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. The page also advertises 'Clérigos By Night', a separate evening experience."
+      }
+    },
+    {
+      "id": "ver-012",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Majestic Café is open Monday to Saturday from 9am to 11pm.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Majestic Café is open Monday to Saturday from 9am to 11pm.",
+        "normalized_statement": "Majestic Café is open Monday to Saturday from 9am to 11pm.",
+        "scope": [
+          "Monday to Saturday"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Café Majestic",
+        "source_ids": [
+          "majestic-home"
+        ]
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "majestic-home",
+            "quote": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★"
+          }
+        ],
+        "rationale": "The page says it is open Monday to Saturday from 9:00 to 23:00."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-013",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Majestic Café opens at 8am.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Majestic Café opens at 8am.",
+        "normalized_statement": "Majestic Café opens at 8am.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Café Majestic",
+        "source_ids": [
+          "majestic-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "majestic-home",
+            "quote": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★"
+          }
+        ],
+        "rationale": "The café opens at 9:00, not 8am."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-014",
+      "categories": [
+        "opening_hours"
+      ],
+      "input": {
+        "guide_text": "Majestic Café stays open until midnight.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Majestic Café stays open until midnight.",
+        "normalized_statement": "Majestic Café stays open until midnight.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Café Majestic",
+        "source_ids": [
+          "majestic-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "majestic-home",
+            "quote": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★"
+          }
+        ],
+        "rationale": "The café closes at 23:00, not midnight."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-015",
+      "categories": [
+        "closing_days"
+      ],
+      "input": {
+        "guide_text": "Majestic Café is open every day of the week.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "opening_hours",
+        "original_excerpt": "Majestic Café is open every day of the week.",
+        "normalized_statement": "Majestic Café is open every day of the week.",
+        "scope": [
+          "every day of the week"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Café Majestic",
+        "source_ids": [
+          "majestic-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "majestic-home",
+            "quote": "★ Aberto de Segunda a Sábado das 9:00h às 23:00h ★"
+          }
+        ],
+        "rationale": "The café is open Monday to Saturday, not every day."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. Depends on an inference: the page lists Monday to Saturday and does not mention Sunday. Decide whether a complete weekly schedule that omits a day counts as stating it (guidelines §4.3)."
+      }
+    },
+    {
+      "id": "ver-016",
+      "categories": [
+        "closing_days"
+      ],
+      "input": {
+        "guide_text": "The Clérigos Tower is closed on Mondays.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "closure",
+        "original_excerpt": "The Clérigos Tower is closed on Mondays.",
+        "normalized_statement": "Clérigos Tower is closed on Mondays.",
+        "scope": [
+          "on Mondays"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "clerigos-home",
+            "quote": "Horários\nTodos os dias\n09h00 às 19h00"
+          }
+        ],
+        "rationale": "The opening hours apply every day ('Todos os dias'), Mondays included."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-017",
+      "categories": [
+        "closing_days"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello is closed on Sundays.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "closure",
+        "original_excerpt": "Livraria Lello is closed on Sundays.",
+        "normalized_statement": "Livraria Lello is closed on Sundays.",
+        "scope": [
+          "on Sundays"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "contradicted",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 - 19:30"
+          },
+          {
+            "source_id": "lello-home",
+            "quote": "Livraria Lello\naberto diariamente, 09:00 – 19:30"
+          }
+        ],
+        "rationale": "The bookshop is open daily ('aberto diariamente'), Sundays included."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-018",
+      "categories": [
+        "closing_days",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "Livraria Lello closes for the whole of January.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "closure",
+        "original_excerpt": "Livraria Lello closes for the whole of January.",
+        "normalized_statement": "Livraria Lello is closed for the whole of January.",
+        "scope": [
+          "in January"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The page gives daily hours without dates; it neither states nor rules out a closure in January."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-019",
+      "categories": [
+        "closing_days",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "The Clérigos Tower is closed on Christmas Day.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "closure",
+        "original_excerpt": "The Clérigos Tower is closed on Christmas Day.",
+        "normalized_statement": "Clérigos Tower is closed on Christmas Day.",
+        "scope": [
+          "on Christmas Day"
+        ]
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The page lists daily hours and a Christmas programme ('Agenda Especial Natal 2026') but nothing about opening or closing on Christmas Day."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-020",
+      "categories": [
+        "reservation"
+      ],
+      "input": {
+        "guide_text": "You can book the Clérigos By Night experience.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "reservation",
+        "original_excerpt": "You can book the Clérigos By Night experience.",
+        "normalized_statement": "The Clérigos By Night experience at Clérigos Tower can be booked.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "clerigos-home",
+            "quote": "Clérigos By Night\nA cidade iluminada – da Ribeira à Foz – uma experiência mágica!\nReservar agora"
+          }
+        ],
+        "rationale": "The page offers 'Clérigos By Night' with a 'Reservar agora' (book now) link."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. Weak evidence: the booking option is a link label. Decide whether it counts as stating that the experience can be booked."
+      }
+    },
+    {
+      "id": "ver-021",
+      "categories": [
+        "reservation",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "No booking is needed to visit the Clérigos Tower.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "reservation",
+        "original_excerpt": "No booking is needed to visit the Clérigos Tower.",
+        "normalized_statement": "No booking is needed to visit Clérigos Tower.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The page sells tickets ('Comprar bilhetes') but says nothing about whether booking is needed."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-022",
+      "categories": [
+        "reservation",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "Booking a table at Majestic Café is essential.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Majestic Café",
+        "claim_type": "reservation",
+        "original_excerpt": "Booking a table at Majestic Café is essential.",
+        "normalized_statement": "Booking a table at Majestic Café is essential.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Café Majestic",
+        "source_ids": [
+          "majestic-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The homepage says nothing about table reservations."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-023",
+      "categories": [
+        "admission_pricing"
+      ],
+      "input": {
+        "guide_text": "At Livraria Lello, the ticket price can be deducted from the price of a book.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "admission_pricing",
+        "original_excerpt": "At Livraria Lello, the ticket price can be deducted from the price of a book.",
+        "normalized_statement": "At Livraria Lello, the ticket price can be deducted from the price of a book.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "Visite a Livraria Lello e desconte o valor do bilhete num livro."
+          }
+        ],
+        "rationale": "The page says visitors can deduct the value of the ticket from a book."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-024",
+      "categories": [
+        "admission_pricing"
+      ],
+      "input": {
+        "guide_text": "The Lello ticket also includes a visit to the Manifesto Library.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "admission_pricing",
+        "original_excerpt": "The Lello ticket also includes a visit to the Manifesto Library.",
+        "normalized_statement": "The Livraria Lello ticket includes a visit to the Manifesto Library.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "supported",
+        "evidence": [
+          {
+            "source_id": "lello-home",
+            "quote": "A visita à Manifesto Library está incluída no ticket-voucher da Livraria Lello."
+          }
+        ],
+        "rationale": "The page says the Manifesto Library visit is included in the Livraria Lello ticket-voucher."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-025",
+      "categories": [
+        "admission_pricing",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "A ticket to Livraria Lello costs €10.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Livraria Lello",
+        "claim_type": "admission_pricing",
+        "original_excerpt": "A ticket to Livraria Lello costs €10.",
+        "normalized_statement": "A ticket to Livraria Lello costs €10.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Livraria Lello",
+        "source_ids": [
+          "lello-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The page sells tickets but states no price."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed."
+      }
+    },
+    {
+      "id": "ver-026",
+      "categories": [
+        "admission_pricing",
+        "insufficient_evidence"
+      ],
+      "input": {
+        "guide_text": "Entry to the Clérigos Tower is free.",
+        "destination": "Porto, Portugal",
+        "origin": "written_for_evaluation"
+      },
+      "claim": {
+        "place_name": "Clérigos Tower",
+        "claim_type": "admission_pricing",
+        "original_excerpt": "Entry to the Clérigos Tower is free.",
+        "normalized_statement": "Entry to Clérigos Tower is free.",
+        "scope": []
+      },
+      "place": {
+        "confirmed_name": "Torre dos Clérigos (Clérigos Tower)",
+        "source_ids": [
+          "clerigos-home"
+        ]
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "evidence": [],
+        "rationale": "The page sells tickets ('Comprar bilhetes') but states no price and does not say whether entry itself costs money."
+      },
+      "review": {
+        "status": "pending_review",
+        "reviewer": null,
+        "reviewed_at": null,
+        "notes": "Drafted by an AI assistant from the snapshot. A person must check the verdict, evidence and rationale before setting status to reviewed. Borderline: ticket sales suggest entry is not free. We labelled insufficient_evidence because no price or fee is stated; change it to contradicted if you read the ticket offer as stating a fee."
+      }
+    }
+  ]
+}
