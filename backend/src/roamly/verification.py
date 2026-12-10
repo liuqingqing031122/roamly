@@ -164,6 +164,7 @@ class VerificationCache:
         self.model_settings = dict(model_settings)
         self.prompt_version = prompt_version
         self.system_prompt = system_prompt
+        self.hits = 0  # responses served from this cache
 
     def key_fields(self, user_prompt: str) -> dict[str, Any]:
         schema = json.dumps(LLMVerification.model_json_schema(), sort_keys=True)
@@ -186,10 +187,12 @@ class VerificationCache:
             return None
         try:
             entry = json.loads(path.read_text(encoding="utf-8"))
-            return LLMVerification.model_validate(entry["output"])
+            output = LLMVerification.model_validate(entry["output"])
         except (OSError, ValueError, KeyError, TypeError, ValidationError) as exc:
             logger.warning("Ignoring unreadable verification cache entry %s: %s", path.name, exc)
             return None
+        self.hits += 1
+        return output
 
     def put(self, user_prompt: str, output: LLMVerification) -> None:
         entry = {

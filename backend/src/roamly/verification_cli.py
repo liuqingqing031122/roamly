@@ -22,6 +22,7 @@ from roamly.cli import CLIError, create_client_from_env
 from roamly.evaluation.dataset import format_validation_error
 from roamly.evaluation.predictions import write_json_file
 from roamly.evidence_cli import EvidenceFile
+from roamly.llm import LLMUsage
 from roamly.llm.deepseek import DeepSeekClient
 from roamly.verification import (
     DEFAULT_CACHE_DIR,
@@ -47,6 +48,8 @@ class VerificationFile(BaseModel):
     # The evidence file (with pages, places, and claims) the verdicts are based on.
     evidence: EvidenceFile
     claims: list[ClaimVerification]
+    # LLM use of this step; None in files written before it was recorded.
+    usage: LLMUsage | None = None
 
 
 def read_evidence_file(path: Path) -> EvidenceFile:

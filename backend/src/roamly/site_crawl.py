@@ -83,6 +83,39 @@ class CrawlAttempt(BaseModel):
     final_url: str | None = None
 
 
+class SiteLink(BaseModel):
+    """A same-site link on a fetched official page (agent mode's link index)."""
+
+    place_name: str
+    url: str
+    text: str
+    found_on: str
+    depth: int  # links followed from the homepage to reach `url`
+
+
+def site_links(
+    place_name: str,
+    links: list[PageLink],
+    found_on: str,
+    depth: int,
+    settings: CrawlSettings,
+    scope: Callable[[str], bool],
+) -> list[SiteLink]:
+    """The in-scope, non-file links of one page (first `max_links_per_page`), deduplicated."""
+    seen: set[str] = set()
+    result = []
+    for link in links[: settings.max_links_per_page]:
+        if not scope(link.url) or is_file_link(link.url) or link.url in seen:
+            continue
+        seen.add(link.url)
+        result.append(
+            SiteLink(
+                place_name=place_name, url=link.url, text=link.text, found_on=found_on, depth=depth
+            )
+        )
+    return result
+
+
 def site_host(url: str) -> str:
     host = (urlsplit(url).hostname or "").lower()
     return host.removeprefix("www.")
@@ -124,9 +157,14 @@ def fetch_official_sites(
     settings: CrawlSettings,
     *,
     clock: Callable[[], float] = time.monotonic,
+    links_out: list[SiteLink] | None = None,
 ) -> tuple[list[SourcePage], list[CrawlAttempt]]:
     """For each place, its homepage (as `fetch_official_websites`) followed by the
-    linked pages that were fetched; and the log of every relevant link."""
+    linked pages that were fetched; and the log of every relevant link.
+
+    With `links_out`, every same-site link of every fetched page is appended to it
+    (agent mode: the links the agent may choose to fetch).
+    """
     pages: list[SourcePage] = []
     attempts: list[CrawlAttempt] = []
     for resolution in resolutions:
@@ -134,7 +172,7 @@ def fetch_official_sites(
         pages.append(home)
         if home.status != "fetched":
             continue
-        linked, log = _crawl(resolution, home, links, fetcher, settings, clock)
+        linked, log = _crawl(resolution, home, links, fetcher, settings, clock, links_out)
         pages += linked
         attempts += log
         logger.info("%s: %d linked pages", resolution.place_name, len(linked))
@@ -148,9 +186,21 @@ def _crawl(
     fetcher: WebsiteFetcher,
     settings: CrawlSettings,
     clock: Callable[[], float],
+    links_out: list[SiteLink] | None = None,
 ) -> tuple[list[SourcePage], list[CrawlAttempt]]:
     assert home.final_url is not None
     scope = site_scope(home.final_url)
+    known: set[str] = set()
+
+    def keep_links(page_links: list[PageLink], found_on: str, depth: int) -> None:
+        if links_out is None:
+            return
+        for item in site_links(resolution.place_name, page_links, found_on, depth, settings, scope):
+            if item.url not in known:
+                known.add(item.url)
+                links_out.append(item)
+
+    keep_links(links, home.final_url, 1)
     seen_urls = {u for u in (home.requested_url, home.final_url) if u}
     seen_texts = {_digest(home.text)}
     started = clock()
@@ -228,6 +278,7 @@ def _crawl(
                 depth=candidate.depth,
             )
         )
+        keep_links(page_links, fetch.final_url, candidate.depth + 1)
         if candidate.depth < settings.max_depth:
             add_links(page_links, fetch.final_url, candidate.depth + 1)
     return linked, log

@@ -189,7 +189,8 @@ def default_services() -> Services:
         search_factory=lambda cache_dir: search,
         fetcher_factory=create_fetcher,
         interactive=False,
-        # ROAMLY_RETRIEVAL: "multi-page" (default) or "single-page"; checked at startup.
+        # ROAMLY_RETRIEVAL: "multi-page" (default), "single-page", or "agent" (opt-in);
+        # checked at startup.
         **retrieval_settings(retrieval_mode_from_env()),
     )
 

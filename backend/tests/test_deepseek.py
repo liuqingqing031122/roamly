@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from roamly.extraction import ExtractedClaims
-from roamly.llm import LLMAPIError, LLMResponseError, TokenUsage
+from roamly.llm import LLMAPIError, LLMResponseError, TokenUsage, ToolCall, ToolSpec
 from roamly.llm.deepseek import DeepSeekClient
 
 API_KEY = "sk-test-secret"
@@ -275,3 +275,97 @@ def test_from_env_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValueError, match="ROAMLY_LLM_API_KEY is not set"):
         DeepSeekClient.from_env()
+
+
+# Native tool calling (agent mode)
+
+SEARCH_TOOL = ToolSpec(
+    name="search_official_pages",
+    description="Find links.",
+    parameters={"type": "object", "properties": {"query": {"type": "string"}}},
+)
+
+
+def tool_completion(tool_calls: Any, finish_reason: str = "tool_calls") -> dict[str, Any]:
+    return {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": None, "tool_calls": tool_calls},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {"prompt_tokens": 300, "completion_tokens": 20},
+    }
+
+
+CALL = {
+    "id": "call_1",
+    "type": "function",
+    "function": {"name": "search_official_pages", "arguments": '{"query": "horario"}'},
+}
+
+
+def test_tool_request_uses_native_function_calling() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=tool_completion([CALL]))
+
+    client = make_client(handler)
+    messages = [{"role": "system", "content": "Rules."}, {"role": "user", "content": "Claim."}]
+
+    turn = client.complete_with_tools(messages=messages, tools=[SEARCH_TOOL])
+
+    payload = json.loads(requests[0].content)
+    assert payload["tools"] == [SEARCH_TOOL.as_openai()]
+    assert payload["tool_choice"] == "auto"
+    assert "response_format" not in payload  # tool calls are not JSON mode
+    assert payload["thinking"] == {"type": "disabled"} and payload["temperature"] == 0
+    assert payload["messages"] == messages
+    assert turn.tool_calls == [ToolCall("call_1", "search_official_pages", '{"query": "horario"}')]
+    assert turn.usage == TokenUsage(300, 20)
+    # The assistant message is sent back unchanged in the next request.
+    assert turn.as_message() == {"role": "assistant", "content": "", "tool_calls": [CALL]}
+
+
+def test_text_answer_without_tool_calls() -> None:
+    client = respond_json(completion("I am done."))
+
+    turn = client.complete_with_tools(messages=[], tools=[SEARCH_TOOL])
+
+    assert (turn.content, turn.tool_calls) == ("I am done.", [])
+
+
+def test_raw_arguments_are_passed_on_unvalidated() -> None:
+    bad = {**CALL, "function": {"name": "nope", "arguments": "{not json"}}
+    client = respond_json(tool_completion([bad]))
+
+    [call] = client.complete_with_tools(messages=[], tools=[SEARCH_TOOL]).tool_calls
+
+    assert (call.name, call.arguments) == ("nope", "{not json")  # validated by the agent
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (tool_completion([{"type": "function"}]), "malformed tool call"),
+        (tool_completion([CALL], finish_reason="length"), "truncated"),
+        (tool_completion([CALL], finish_reason="content_filter"), "finish_reason"),
+        (tool_completion("call"), "not a list"),
+        ({"choices": []}, "no message choice"),
+    ],
+)
+def test_unusable_tool_responses(body: dict[str, Any], message: str) -> None:
+    with pytest.raises(LLMResponseError, match=message):
+        respond_json(body).complete_with_tools(messages=[], tools=[SEARCH_TOOL])
+
+
+def test_tool_request_http_error_hides_the_key() -> None:
+    client = respond_json({"error": {"message": "rate limited"}}, status_code=429)
+
+    with pytest.raises(LLMAPIError) as info:
+        client.complete_with_tools(messages=[], tools=[SEARCH_TOOL])
+
+    assert info.value.status_code == 429 and API_KEY not in str(info.value)

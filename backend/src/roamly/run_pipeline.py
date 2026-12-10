@@ -28,6 +28,12 @@ Retrieval mode (Phase 1): with `Services.crawl` and `Services.retrieval` set
 step 5 retrieves the top-k chunks of all of a place's pages for each claim. Without
 them ("single-page", the baseline), only the homepage is read, as before. The settings
 are saved in pages.json and evidence.json, and resuming with other settings is refused.
+
+Agent mode (Phase 2, `Services.agent` set, "agent"): step 4 is the multi-page step and
+also records every same-site link (`site_links`); step 5 runs the bounded tool-calling
+agent per claim (`agent.py`), which may fetch more pages of the confirmed official
+site before the unchanged evidence extraction. A claim whose agent fails or reaches a
+limit falls back to the multi-page result. Never the default.
 """
 
 import hashlib
@@ -42,6 +48,8 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
+from roamly.agent import AGENT_PROMPT_VERSION, extract_evidence_agent
+from roamly.agent_models import AgentSettings
 from roamly.cli import PROVIDER_ENV, CLIError, read_source_text
 from roamly.evaluation.predictions import write_json_file
 from roamly.evidence import DEFAULT_CACHE_DIR as EVIDENCE_CACHE_DIR
@@ -50,7 +58,7 @@ from roamly.evidence_cli import EvidenceFile
 from roamly.evidence_prompt import EVIDENCE_PROMPT_VERSION
 from roamly.extraction import ExtractionResult, find_excerpt
 from roamly.extraction_cache import ExtractionCache
-from roamly.llm import LLMAPIError, LLMError
+from roamly.llm import LLMAPIError, LLMError, LLMUsage, UsageMeter
 from roamly.llm.deepseek import DEFAULT_MODEL, MODEL_ENV, DeepSeekClient
 from roamly.pipeline import extract_claims
 from roamly.places import PlaceSearch, resolve_places
@@ -59,7 +67,7 @@ from roamly.places_confirm import Cancelled, Session, confirm_places, pending_pl
 from roamly.places_nominatim import DEFAULT_CACHE_DIR as PLACES_CACHE_DIR
 from roamly.report import ReportError, render_report
 from roamly.retrieval import RetrievalSettings
-from roamly.site_crawl import CrawlSettings, fetch_official_sites
+from roamly.site_crawl import CrawlSettings, SiteLink, fetch_official_sites
 from roamly.verification import DEFAULT_CACHE_DIR as VERIFICATION_CACHE_DIR
 from roamly.verification import VerificationCache, verify_claims
 from roamly.verification_cli import VerificationFile
@@ -70,8 +78,8 @@ from roamly.web_fetch_cli import SourcePageFile
 
 EXTRACTION_CACHE_DIR = Path(".roamly_cache/extractions")  # as in `roamly-extract`
 RETRIEVAL_ENV = "ROAMLY_RETRIEVAL"
-RetrievalMode = Literal["multi-page", "single-page"]
-RETRIEVAL_MODES: tuple[RetrievalMode, ...] = ("multi-page", "single-page")
+RetrievalMode = Literal["multi-page", "single-page", "agent"]
+RETRIEVAL_MODES: tuple[RetrievalMode, ...] = ("multi-page", "single-page", "agent")
 DEFAULT_RUNS_DIR = Path(".roamly_runs")
 RUN_FORMAT_VERSION = 1
 
@@ -169,17 +177,53 @@ class Services:
     # Multi-page retrieval; both None reads only the homepage (the single-page baseline).
     crawl: CrawlSettings | None = None
     retrieval: RetrievalSettings | None = None
+    # Agent mode (needs crawl and retrieval too); None for the fixed pipelines.
+    agent: AgentSettings | None = None
 
 
 def retrieval_settings(mode: RetrievalMode) -> dict[str, Any]:
     """`Services` fields for a retrieval mode, with the default limits."""
     if mode == "multi-page":
-        return {"crawl": CrawlSettings(), "retrieval": RetrievalSettings()}
-    return {"crawl": None, "retrieval": None}
+        return {"crawl": CrawlSettings(), "retrieval": RetrievalSettings(), "agent": None}
+    if mode == "agent":
+        return {
+            "crawl": CrawlSettings(),
+            "retrieval": RetrievalSettings(),
+            "agent": agent_settings_from_env(),
+        }
+    return {"crawl": None, "retrieval": None, "agent": None}
+
+
+AGENT_ENV_PREFIX = "ROAMLY_AGENT_"
+
+
+def agent_settings_from_env() -> AgentSettings:
+    """`AgentSettings` with limits overridden by ROAMLY_AGENT_<FIELD> variables.
+
+    For example ROAMLY_AGENT_MAX_ITERATIONS=3 for a smoke test. Unset variables keep
+    the defaults; invalid values raise `ValueError` naming the variable. The settings
+    used are recorded in evidence.json, so a run resumes only with the same values.
+    """
+    overrides = {}
+    for name in AgentSettings.model_fields:
+        value = os.environ.get(f"{AGENT_ENV_PREFIX}{name.upper()}", "").strip()
+        if value:
+            overrides[name] = value
+    try:
+        return AgentSettings.model_validate(overrides)
+    except ValidationError as exc:
+        fields = sorted({f"{AGENT_ENV_PREFIX}{str(e['loc'][0]).upper()}" for e in exc.errors()})
+        raise ValueError(f"Invalid agent limit in {', '.join(fields)}") from exc
+
+
+def mode_name(retrieval: BaseModel | None, agent: BaseModel | None) -> RetrievalMode:
+    if agent is not None:
+        return "agent"
+    return "multi-page" if retrieval is not None else "single-page"
 
 
 def retrieval_mode_from_env() -> RetrievalMode:
-    """ROAMLY_RETRIEVAL: "multi-page" (default) or "single-page"."""
+    """ROAMLY_RETRIEVAL: "multi-page" (default), "single-page", or "agent"."""
     value = os.environ.get(RETRIEVAL_ENV, "").strip() or "multi-page"
     if value not in RETRIEVAL_MODES:
         raise ValueError(f"{RETRIEVAL_ENV} must be one of {', '.join(RETRIEVAL_MODES)}")
@@ -335,6 +379,7 @@ class _Run:
         self._client: DeepSeekClient | None = None
         self._search: PlaceSearch | None = None
         self._configured: LLMIdentity | None = None
+        self._evidence_cache: EvidenceCache | None = None
         self.manifest: RunManifest  # set by prepare()
 
     # --- Setup ------------------------------------------------------------------
@@ -427,6 +472,7 @@ class _Run:
             check=lambda p: (
                 _check_embedded(p.places, confirmed, CONFIRMED_FILE)
                 or _check_setting("discovery settings", p.crawl, self.services.crawl)
+                or _check_link_index(p, self.services)
             ),
             compute=lambda: self._fetch(confirmed),
         )
@@ -444,7 +490,7 @@ class _Run:
             EvidenceFile,
             check=lambda e: (
                 _check_embedded(e.pages, pages, PAGES_FILE)
-                or _check_setting("retrieval settings", e.retrieval, self.services.retrieval)
+                or _check_evidence_mode(e, self.services)
                 or _check_prompt(e.prompt_version, EVIDENCE_PROMPT_VERSION)
                 or _check_llm(_recorded_llm(e.model_settings), self._configured_llm())
             ),
@@ -455,6 +501,17 @@ class _Run:
             f"      {counts['found']} found, {counts['none_found']} none found, "
             f"{counts['page_unavailable']} page unavailable, {counts['failed']} failed"
         )
+        self._say_usage(evidence.usage)
+        if evidence.agent is not None:
+            traces = [c.agent for c in evidence.claims if c.agent is not None]
+            fallback = sum(t.outcome == "fallback" for t in traces)
+            calls = sum(len(t.tool_calls) for t in traces)
+            tokens = sum(t.input_tokens + t.output_tokens for t in traces)
+            self.say(
+                f"      agent: {len(traces) - fallback} claims by the agent, {fallback} fell "
+                f"back to multi-page; {calls} tool calls, {len(evidence.agent_pages)} extra "
+                f"pages, {tokens} agent tokens"
+            )
 
         verification = self._step(
             6,
@@ -467,6 +524,7 @@ class _Run:
             ),
             compute=lambda: self._verify(evidence),
         )
+        self._say_usage(verification.usage)
 
         self._progress(7)
         try:
@@ -535,15 +593,32 @@ class _Run:
             return SourcePageFile(
                 places=confirmed, pages=fetch_official_websites(confirmed.resolutions, fetcher)
             )
-        pages, log = fetch_official_sites(confirmed.resolutions, fetcher, self.services.crawl)
+        links: list[SiteLink] | None = [] if self.services.agent is not None else None
+        pages, log = fetch_official_sites(
+            confirmed.resolutions, fetcher, self.services.crawl, links_out=links
+        )
         return SourcePageFile(
-            places=confirmed, pages=pages, crawl=self.services.crawl, crawl_log=log
+            places=confirmed,
+            pages=pages,
+            crawl=self.services.crawl,
+            crawl_log=log,
+            site_links=links,
         )
 
     def _extract_evidence(self, pages: SourcePageFile) -> EvidenceFile:
-        client = self._llm(5)
+        meter = UsageMeter(self._llm(5))
+        result = self._extract_evidence_with(pages, meter)
+        cache_hits = self._evidence_cache.hits if self._evidence_cache else 0
+        return result.model_copy(
+            update={"usage": meter.usage.model_copy(update={"cache_hits": cache_hits})}
+        )
+
+    def _extract_evidence_with(self, pages: SourcePageFile, client: UsageMeter) -> EvidenceFile:
         cache = EvidenceCache(EVIDENCE_CACHE_DIR, client.settings) if self.use_cache else None
+        self._evidence_cache = cache
         retrieval = self.services.retrieval
+        if self.services.agent is not None:
+            return self._extract_evidence_agent(pages, client, cache)
         if retrieval is None:
             claims, issues = extract_evidence(
                 pages.places.extraction.claims, pages.pages, client, cache
@@ -561,8 +636,48 @@ class _Run:
             retrieval=retrieval,
         )
 
+    def _extract_evidence_agent(
+        self, pages: SourcePageFile, client: UsageMeter, cache: EvidenceCache | None
+    ) -> EvidenceFile:
+        agent, retrieval, crawl = (
+            self.services.agent,
+            self.services.retrieval,
+            self.services.crawl,
+        )
+        if retrieval is None or crawl is None or agent is None:
+            raise StageError(5, "agent mode needs multi-page discovery and retrieval settings")
+        if pages.site_links is None:
+            raise StageError(5, f"{PAGES_FILE} has no link index for agent mode")
+        try:
+            cache_dir = PAGES_CACHE_DIR if self.use_cache else None
+            fetcher = self.services.fetcher_factory(cache_dir, False)
+        except (CLIError, ValueError) as exc:
+            raise StageError(5, str(exc)) from exc
+        result = extract_evidence_agent(
+            pages.places.extraction.claims,
+            pages.pages,
+            pages.site_links,
+            client,
+            fetcher,
+            cache,
+            retrieval=retrieval,
+            agent=agent,
+            crawl=crawl,
+        )
+        return EvidenceFile(
+            prompt_version=EVIDENCE_PROMPT_VERSION,
+            model_settings=dict(client.settings),
+            pages=pages,
+            claims=result.claims,
+            issues=result.issues,
+            retrieval=retrieval,
+            agent=agent,
+            agent_prompt_version=AGENT_PROMPT_VERSION,
+            agent_pages=result.pages,
+        )
+
     def _verify(self, evidence: EvidenceFile) -> VerificationFile:
-        client = self._llm(6)
+        client = UsageMeter(self._llm(6))
         cache = (
             VerificationCache(VERIFICATION_CACHE_DIR, client.settings) if self.use_cache else None
         )
@@ -577,6 +692,7 @@ class _Run:
             model_settings=dict(client.settings),
             evidence=evidence,
             claims=claims,
+            usage=client.usage.model_copy(update={"cache_hits": cache.hits if cache else 0}),
         )
 
     # --- Helpers ----------------------------------------------------------------
@@ -608,6 +724,14 @@ class _Run:
         result = compute()
         self._write(name, result.model_dump_json(indent=2), step=step, overwrite=self.resume)
         return result
+
+    def _say_usage(self, usage: LLMUsage | None) -> None:
+        if usage is not None:
+            failed = f", {usage.failed_calls} failed" if usage.failed_calls else ""
+            self.say(
+                f"      LLM: {usage.api_calls} API calls{failed}, {usage.cache_hits} cache hits; "
+                f"{usage.input_tokens} input / {usage.output_tokens} output tokens"
+            )
 
     def _progress(self, step: int) -> None:
         self.say(f"[{step}/{len(STEPS)}] {STEPS[step - 1]}...")
@@ -751,6 +875,32 @@ def _check_setting(name: str, saved: BaseModel | None, current: BaseModel | None
             f"{mode[current is None]} (--retrieval / {RETRIEVAL_ENV})"
         )
     return f"was made with other {name}"
+
+
+def _check_link_index(pages: SourcePageFile, services: Services) -> str | None:
+    if services.agent is not None and pages.site_links is None:
+        return "has no link index (made in multi-page retrieval mode), which agent mode needs"
+    return None
+
+
+def _check_evidence_mode(evidence: EvidenceFile, services: Services) -> str | None:
+    saved = mode_name(evidence.retrieval, evidence.agent)
+    current = mode_name(services.retrieval, services.agent)
+    if saved != current:
+        return (
+            f"was made in {saved} retrieval mode, but the current mode is {current} "
+            f"(--retrieval / {RETRIEVAL_ENV})"
+        )
+    if evidence.retrieval != services.retrieval:
+        return "was made with other retrieval settings"
+    if evidence.agent != services.agent:
+        return "was made with other agent settings"
+    if evidence.agent is not None and evidence.agent_prompt_version != AGENT_PROMPT_VERSION:
+        return (
+            f"was made with agent prompt {evidence.agent_prompt_version!r}, "
+            f"not the current {AGENT_PROMPT_VERSION!r}"
+        )
+    return None
 
 
 def _check_prompt(saved: str, current: str) -> str | None:

@@ -7,12 +7,21 @@ to the system prompt and every response is validated with the response model.
 
 import json
 import os
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from roamly.llm import LLMAPIError, LLMResponseError, StructuredResponse, TokenUsage
+from roamly.llm import (
+    LLMAPIError,
+    LLMResponseError,
+    StructuredResponse,
+    TokenUsage,
+    ToolCall,
+    ToolSpec,
+    ToolTurn,
+)
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
@@ -82,6 +91,55 @@ class DeepSeekClient:
             ) from exc
 
         return StructuredResponse(output=output, usage=_token_usage(body))
+
+    def complete_with_tools(
+        self, *, messages: list[dict[str, Any]], tools: Sequence[ToolSpec]
+    ) -> ToolTurn:
+        """One turn of a tool-use conversation with DeepSeek's native function calling.
+
+        The tool calls are returned as the model sent them (arguments as raw JSON
+        text); the caller validates names and arguments before running anything.
+        """
+        options = {k: v for k, v in self._request_options().items() if k != "response_format"}
+        payload = {
+            **options,
+            "messages": messages,
+            "tools": [tool.as_openai() for tool in tools],
+            "tool_choice": "auto",
+        }
+        body = self._post(payload)
+        try:
+            choice = body["choices"][0]
+            message = choice["message"]
+            content = message.get("content")
+            raw_calls = message.get("tool_calls") or []
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise LLMResponseError("DeepSeek response has no message choice") from exc
+
+        finish_reason = choice.get("finish_reason")
+        if finish_reason == "length":
+            raise LLMResponseError("DeepSeek response was truncated at the max_tokens limit")
+        if finish_reason not in (None, "stop", "tool_calls"):
+            raise LLMResponseError(f"DeepSeek response ended with finish_reason={finish_reason!r}")
+        if not isinstance(raw_calls, list):
+            raise LLMResponseError("DeepSeek tool_calls is not a list")
+        calls = []
+        for raw in raw_calls:
+            try:
+                function = raw["function"]
+                call = ToolCall(
+                    id=str(raw["id"]),
+                    name=str(function["name"]),
+                    arguments=function.get("arguments") or "",
+                )
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise LLMResponseError("DeepSeek returned a malformed tool call") from exc
+            if not isinstance(call.arguments, str):
+                raise LLMResponseError("DeepSeek tool call arguments are not a string")
+            calls.append(call)
+        if not isinstance(content, str | None):
+            raise LLMResponseError("DeepSeek message content is not a string")
+        return ToolTurn(content=content, tool_calls=calls, usage=_token_usage(body))
 
     def _request_options(self) -> dict[str, Any]:
         return {

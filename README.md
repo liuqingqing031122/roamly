@@ -64,6 +64,8 @@ Every case is pending human review, so no baseline numbers exist yet. See [verif
 
 See [retrieval](docs/retrieval.md).
 
+**Evidence agent (Phase 2, opt-in).** `--retrieval agent` (or `ROAMLY_RETRIEVAL=agent`) lets an LLM with native function calling decide, for each claim, whether the retrieved passages are enough. If they are not, it can search the official site's links, fetch more pages of the same confirmed site, and retrieve again. The limits are fixed: turns, tool calls, pages, tokens, and time. Evidence extraction and verification are unchanged. A claim whose agent fails falls back to the multi-page result. See [evidence agent](docs/agent.md).
+
 ## Documentation
 
 See [MVP requirements](docs/requirements.md) for user stories, acceptance criteria, constraints, and the initial delivery plan.

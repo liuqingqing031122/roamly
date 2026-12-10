@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from roamly.cli import CLIError
 from roamly.evaluation.predictions import write_json_file
 from roamly.places_cli import PlaceResolutionFile, read_resolution_file
-from roamly.site_crawl import CrawlAttempt, CrawlSettings
+from roamly.site_crawl import CrawlAttempt, CrawlSettings, SiteLink
 from roamly.web_fetch import (
     DEFAULT_CACHE_DIR,
     DEFAULT_USER_AGENT,
@@ -49,6 +49,8 @@ class SourcePageFile(BaseModel):
     # Multi-page discovery settings and log; None and empty for homepages only.
     crawl: CrawlSettings | None = None
     crawl_log: list[CrawlAttempt] = []
+    # Agent mode only: every same-site link of the fetched pages; None when not recorded.
+    site_links: list[SiteLink] | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:

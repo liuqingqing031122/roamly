@@ -18,6 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
+from roamly.agent_models import AgentSettings
 from roamly.cli import CLIError, create_client_from_env
 from roamly.evaluation.dataset import format_validation_error
 from roamly.evaluation.predictions import write_json_file
@@ -29,8 +30,10 @@ from roamly.evidence import (
     extract_evidence,
 )
 from roamly.evidence_prompt import EVIDENCE_PROMPT_VERSION
+from roamly.llm import LLMUsage
 from roamly.llm.deepseek import DeepSeekClient
 from roamly.retrieval import RetrievalSettings
+from roamly.web_fetch import SourcePage
 from roamly.web_fetch_cli import SourcePageFile
 
 EVIDENCE_FORMAT_VERSION = 1
@@ -53,6 +56,14 @@ class EvidenceFile(BaseModel):
     issues: list[EvidenceIssue]
     # Multi-page retrieval settings; None for single-page extraction (the baseline).
     retrieval: RetrievalSettings | None = None
+    # Agent mode only (Phase 2): its limits, prompt version, and the extra pages it
+    # fetched (the pages that its evidence may cite besides those in `pages`).
+    agent: AgentSettings | None = None
+    agent_prompt_version: str | None = None
+    agent_pages: list[SourcePage] = []
+    # LLM use of evidence extraction (not the agent's turns, which are in each trace);
+    # None in files written before it was recorded.
+    usage: LLMUsage | None = None
 
 
 def read_pages_file(path: Path) -> SourcePageFile:

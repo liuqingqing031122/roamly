@@ -23,13 +23,14 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ValidationError, model_validator
 
+from roamly.agent_models import AgentTrace
 from roamly.chunking import Chunk, chunk_page
 from roamly.domain import Claim, Evidence
 from roamly.evidence_prompt import (
@@ -40,9 +41,11 @@ from roamly.evidence_prompt import (
 from roamly.extraction import find_excerpt
 from roamly.llm import LLMClient, LLMError
 from roamly.retrieval import (
+    Query,
     RetrievalSettings,
     RetrievalTrace,
     Retriever,
+    ScoredChunk,
     build_query,
     create_retriever,
     trace_of,
@@ -113,6 +116,8 @@ class ClaimEvidence(BaseModel):
     evidence: list[Evidence] = []
     # Multi-page retrieval only: the pages searched and the chunks retrieved.
     retrieval: RetrievalTrace | None = None
+    # Agent mode only: how the agent chose the chunks (or why it fell back).
+    agent: AgentTrace | None = None
 
     @model_validator(mode="after")
     def check_consistency(self) -> Self:
@@ -197,6 +202,7 @@ class EvidenceCache:
         self.model_settings = dict(model_settings)
         self.prompt_version = prompt_version
         self.system_prompt = system_prompt
+        self.hits = 0  # responses served from this cache
 
     def key_fields(self, user_prompt: str) -> dict[str, Any]:
         schema = json.dumps(ExtractedEvidenceList.model_json_schema(), sort_keys=True)
@@ -219,10 +225,12 @@ class EvidenceCache:
             return None
         try:
             entry = json.loads(path.read_text(encoding="utf-8"))
-            return ExtractedEvidenceList.model_validate(entry["output"])
+            output = ExtractedEvidenceList.model_validate(entry["output"])
         except (OSError, ValueError, KeyError, TypeError, ValidationError) as exc:
             logger.warning("Ignoring unreadable evidence cache entry %s: %s", path.name, exc)
             return None
+        self.hits += 1
+        return output
 
     def put(self, user_prompt: str, output: ExtractedEvidenceList) -> None:
         entry = {
@@ -461,7 +469,6 @@ def _extract_retrieved(
     settings: RetrievalSettings,
     retriever: Retriever,
 ) -> tuple[ClaimEvidence, list[EvidenceIssue]]:
-    home = pages[0]
     chunks = [chunk for page in pages for chunk in chunks_by_page[id(page)]]
     query = build_query(
         claim.normalized_statement,
@@ -471,6 +478,28 @@ def _extract_retrieved(
         expansion_weight=settings.expansion_weight,
     )
     hits = retriever.retrieve(query, chunks, settings.top_k)
+    return extract_from_hits(claim, pages, chunks, query, hits, client, cache, settings)
+
+
+def extract_from_hits(
+    claim: Claim,
+    pages: list[SourcePage],
+    chunks: list[Chunk],
+    query: Query,
+    hits: Sequence[ScoredChunk],
+    client: LLMClient,
+    cache: EvidenceCache | None,
+    settings: RetrievalSettings,
+    agent: AgentTrace | None = None,
+    bm25_ranks: dict[str, int] | None = None,
+) -> tuple[ClaimEvidence, list[EvidenceIssue]]:
+    """Evidence for one claim from chosen chunks of its fetched pages (homepage first).
+
+    Used by fixed retrieval (the BM25 top-k) and by the agent (the chunks it
+    submitted). No hits: `none_found` without an LLM call. Otherwise one call with the
+    chunks in page order; an excerpt is accepted only within one of them.
+    """
+    home = pages[0]
     searched = [p.final_url for p in pages if p.final_url]
 
     def record(**fields: Any) -> ClaimEvidence:
@@ -481,7 +510,10 @@ def _extract_retrieved(
             source_type=home.source_type,
             source_url=home.final_url,
             fetched_at=home.fetched_at,
-            retrieval=trace_of(settings, query, searched, len(chunks), hits, evidence_by_chunk),
+            retrieval=trace_of(
+                settings, query, searched, len(chunks), hits, evidence_by_chunk, bm25_ranks
+            ),
+            agent=agent,
             **fields,
         )
 

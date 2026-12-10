@@ -177,4 +177,4 @@ def test_retrieval_mode_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(RETRIEVAL_ENV, "rag")
     with pytest.raises(ValueError, match=RETRIEVAL_ENV):
         retrieval_mode_from_env()
-    assert retrieval_settings("single-page") == {"crawl": None, "retrieval": None}
+    assert retrieval_settings("single-page") == {"crawl": None, "retrieval": None, "agent": None}

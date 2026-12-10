@@ -132,7 +132,11 @@ def create_retriever(settings: RetrievalSettings) -> Retriever:
 
 
 class RetrievalHit(BaseModel):
+    # Position in this list: BM25 order, or the agent's submission order (`order`).
     rank: int
+    # Rank in the BM25 retrieval that returned the chunk (for the agent: the latest
+    # retrieval that showed it). None in files written before it was recorded.
+    bm25_rank: int | None = None
     score: float
     chunk_id: str
     source_url: str
@@ -152,6 +156,9 @@ class RetrievalTrace(BaseModel):
     chunks_indexed: int
     query_terms: list[str]
     hits: list[RetrievalHit]
+    # "bm25": hits are the BM25 top-k in rank order; "agent": the chunks the agent
+    # submitted, in its order, with `bm25_rank` and `score` from retrieval.
+    order: Literal["bm25", "agent"] = "bm25"
 
 
 def trace_of(
@@ -161,16 +168,20 @@ def trace_of(
     chunks_indexed: int,
     hits: Sequence[ScoredChunk],
     evidence_by_chunk: dict[str, list[str]] | None = None,
+    bm25_ranks: dict[str, int] | None = None,
 ) -> RetrievalTrace:
+    """`bm25_ranks` (chunk id -> BM25 rank) marks hits that are in the agent's order."""
     evidence_by_chunk = evidence_by_chunk or {}
     return RetrievalTrace(
         settings=settings,
         pages_searched=pages_searched,
         chunks_indexed=chunks_indexed,
         query_terms=list(query.terms),
+        order="agent" if bm25_ranks is not None else "bm25",
         hits=[
             RetrievalHit(
                 rank=hit.rank,
+                bm25_rank=(bm25_ranks or {}).get(hit.chunk.chunk_id, hit.rank),
                 score=hit.score,
                 chunk_id=hit.chunk.chunk_id,
                 source_url=hit.chunk.source_url,
