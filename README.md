@@ -1,5 +1,7 @@
 # Roamly
 
+[![CI](https://github.com/liuqingqing031122/roamly/actions/workflows/ci.yml/badge.svg)](https://github.com/liuqingqing031122/roamly/actions/workflows/ci.yml)
+
 **Verify before you go. Adapt when plans change.**
 
 Roamly is an in-development AI-powered travel intelligence assistant designed to help independent travellers check potentially outdated or inaccurate claims in travel guides. Its first milestone is an **evidence-grounded Travel Reality Checker**; later versions will assess itinerary feasibility and suggest minimal changes when plans are disrupted.
@@ -72,7 +74,7 @@ See [MVP requirements](docs/requirements.md) for user stories, acceptance criter
 
 ## Tech stack
 
-**Implemented:** Python 3.12, uv, FastAPI, Pydantic, pytest, Ruff.
+**Implemented:** Python 3.12, uv, FastAPI, Pydantic, pytest, Ruff; React, TypeScript, Vite; Docker Compose and GitHub Actions CI.
 
 **Planned:**
 
@@ -101,7 +103,7 @@ Every step's result is saved in the run directory (`extraction.json`, `places.js
 
 ### Local web app
 
-The browser UI lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS). It needs Node.js 20 or newer and the backend API below. Install once:
+The browser UI lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS). It needs Node.js 20 or newer and the backend API below. Node 24 is the reference version: `frontend/.nvmrc` sets it for local tools such as nvm and for CI, while the Docker build pins its own image in `frontend/Dockerfile`; keep the two aligned when upgrading. Install once:
 
 ```bash
 cd frontend
@@ -125,6 +127,35 @@ Frontend checks, from `frontend/`: `npm test` (Vitest, API calls mocked), `npm r
 The whole workflow runs in the browser: create a run, follow Phase A, review the places Roamly could not match (choose a candidate, search another name, or skip), confirm them, start verification, and follow it. When the run completes, the same page shows the results: a short summary of what was found, the guide exactly as entered with each checked detail highlighted, and the outcome, explanation, official-website evidence, and checked page of any detail you select. A list of all details puts those that need correction first. The Markdown report is still available as a secondary download for developers. A "Read results in" picker (at the top, and in each detail) shows Roamly's explanations and the official-website evidence in English, Chinese, Spanish, French, German, or Japanese. Translations are made by the configured LLM only when a language is chosen (the default is "Original"), cached in `.roamly_cache/translations/`, labelled as AI translations, and shown next to the originals, which stay visible; a translation that changes a number, URL, e-mail address, or currency symbol is discarded. Translation is for reading only: results, verdicts, evidence, and run files never change. "Download PDF" prints an A4 report (summary, the full guide with numbered checked details, every detail with its outcome, explanation, official evidence, clickable source links, and visit dates, and a disclaimer) through the browser: choose "Save as PDF" in the print dialog. It uses the chosen reading language only when its translations have already loaded (originals are always included); otherwise the page offers the original-language PDF. Making a PDF never calls the LLM. A failed or interrupted run can be retried from its page, on the same run.
 
 Current limitations (M6.4): the interface itself is in English; translations take a few seconds the first time (the request waits for them); place choices are kept only until they are confirmed (refreshing the review page keeps earlier searches but not unsent choices); a detail whose wording appears several times in the guide is highlighted at its first occurrence only; a run is only reachable through its link (there is no run history).
+
+### Docker (local)
+
+The same web app runs in two containers: `frontend` (nginx with the built React app, forwarding `/api/` to the API) and `backend` (the FastAPI app, one worker). It needs Docker with Compose v2. From the repository root:
+
+```bash
+cp .env.example .env   # then put your real ROAMLY_LLM_API_KEY and contact in .env
+docker compose up --build -d
+```
+
+Open http://127.0.0.1:8080. Stop with `docker compose down`.
+
+- **Local only.** The app is published on `127.0.0.1:8080` only, and the backend has no host port. nginx refuses requests whose Host is not `localhost` or `127.0.0.1`, and the API keeps its own Host check. There is no authentication, so do not publish it on a network.
+- **Secrets.** `.env` is git-ignored and is read when the containers start; it is never copied into an image and there are no build arguments. `.env.example` holds empty values only; until they are filled in, the web app refuses to start a run. Anything that runs the containers with a real key can make paid LLM calls. `docker compose config` without `--quiet` prints the resolved configuration, including the values from `.env` such as the API key; to validate the configuration, use `docker compose config --quiet`.
+- **Data.** Caches and runs (`.roamly_cache/`, `.roamly_runs/`, including web runs) are kept in the Docker volume `roamly-data`, mounted at `/data`; they survive `down` and rebuilds. `docker compose down --volumes` deletes them. They are separate from the files of a local `uv run` in `backend/`.
+- **One worker.** Web runs use in-process locks and background threads, so the backend must keep one uvicorn worker and one container.
+
+The command-line pipeline runs in the backend image too. Mount the guide and keep a terminal (`-it`) for place confirmation; the run directory is saved in the volume:
+
+```bash
+docker compose run --rm -it -v "$PWD/backend/tests/fixtures:/guides:ro" backend \
+  roamly-run /guides/porto_guide.txt --destination "Porto, Portugal" --run-dir .roamly_runs/porto-demo
+```
+
+`scripts/docker_smoke.sh` builds both images and checks them offline with the placeholders of `.env.example`, in a separate compose project (`roamly-smoke`, port 18080, its own volume, removed afterwards): health, `/api/` forwarding, React routes, Host rejection by nginx and by the API, non-root users, no published backend port, persistence across `down`/`up`, and that no `.env` file or key is in the images. It creates no run, so it makes no LLM, Nominatim, or website request.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and manually. Three jobs: backend (`uv sync --locked`, pytest, `ruff check`, `ruff format --check`), frontend (Node from `frontend/.nvmrc`; `npm ci`, typecheck, lint, test, build), and Docker (`scripts/docker_smoke.sh`). It uses no secrets and publishes no images; actions are pinned to commit SHAs.
 
 ### Local web API
 

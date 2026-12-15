@@ -1,0 +1,37 @@
+# Roamly for local use: `docker compose up --build`, then open http://127.0.0.1:8080.
+#
+# - frontend: nginx with the built React app; forwards /api/ to the backend. Published
+#   on 127.0.0.1 only.
+# - backend: the FastAPI app, one uvicorn worker, one replica (web runs keep in-process
+#   locks). No port is published to the host.
+#
+# Secrets come from .env at run time (copy .env.example; .env is git-ignored and never
+# enters an image). ROAMLY_ENV_FILE and ROAMLY_HTTP_PORT exist for the offline smoke
+# test (scripts/docker_smoke.sh), which uses placeholders and another port.
+name: roamly
+
+services:
+  backend:
+    build: ./backend
+    image: roamly-backend:local
+    env_file: ${ROAMLY_ENV_FILE:-.env}
+    volumes:
+      - roamly-data:/data
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: roamly-frontend:local
+    ports:
+      - "127.0.0.1:${ROAMLY_HTTP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+        # Restart nginx when compose recreates or restarts the backend: nginx resolves
+        # "backend" once at startup, so a new backend address would otherwise give 502s.
+        restart: true
+    restart: unless-stopped
+
+volumes:
+  # Caches (.roamly_cache/) and run directories (.roamly_runs/, including web runs).
+  roamly-data:

@@ -17,6 +17,8 @@ dist/
 # Local environment and secrets
 .env
 .env.*
+# The placeholder template is tracked.
+!.env.example
 
 # OS / editor files
 .DS_Store
