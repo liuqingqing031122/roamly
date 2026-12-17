@@ -312,7 +312,7 @@ def extract_evidence_agent(
         if not fetched:
             first = claim_pages[0] if claim_pages else None
             result.claims.append(
-                _unavailable(claim, (first.reason if first else None) or "no_page")
+                _unavailable(claim, (first.reason if first else None) or "no_page", first)
             )
             continue
         place = places.get(fetched[0].place_name)

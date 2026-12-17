@@ -872,3 +872,22 @@ def test_saved_web_state_has_no_secrets(root: Path) -> None:
 
     for path in (root / run_id).iterdir():
         assert SECRET not in path.read_text(encoding="utf-8")
+
+
+def test_places_show_the_place_that_is_checked(backend: Backend) -> None:
+    run_id = backend.create()
+
+    def resolved() -> list[str | None]:
+        places = backend.client.get(f"/api/runs/{run_id}/places").json()["places"]
+        return [p["resolved_place"] and p["resolved_place"]["provider_id"] for p in places]
+
+    # Automatic match at once; nothing for the places still to decide.
+    assert resolved() == [None, "node/2", None]
+    torre = backend.client.get(f"/api/runs/{run_id}/places").json()["places"][1]
+    assert torre["resolved_place"]["website_url"] == "https://torre.example/"
+    assert torre["selected_provider_id"] is None  # unchanged: only for a person's choice
+
+    backend.search(run_id, 0, "Livraria Lello")
+    decisions = [CHOOSE_ALL[0], {"index": 2, "action": "skip"}]
+    assert backend.confirm(run_id, decisions).status_code == 200
+    assert resolved() == ["node/1", "node/2", None]  # chosen, automatic, skipped

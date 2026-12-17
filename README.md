@@ -68,13 +68,15 @@ See [retrieval](docs/retrieval.md).
 
 **Evidence agent (Phase 2, opt-in).** `--retrieval agent` (or `ROAMLY_RETRIEVAL=agent`) lets an LLM with native function calling decide, for each claim, whether the retrieved passages are enough. If they are not, it can search the official site's links, fetch more pages of the same confirmed site, and retrieve again. The limits are fixed: turns, tool calls, pages, tokens, and time. Evidence extraction and verification are unchanged. A claim whose agent fails falls back to the multi-page result. See [evidence agent](docs/agent.md).
 
+**MCP server (Phase 4).** `roamly-mcp` lets MCP clients such as Claude Desktop start runs, confirm places with the user, and read results with their evidence, through six tools over stdio that call the local Roamly API. See [MCP server](#mcp-server-claude-desktop).
+
 ## Documentation
 
 See [MVP requirements](docs/requirements.md) for user stories, acceptance criteria, constraints, and the initial delivery plan.
 
 ## Tech stack
 
-**Implemented:** Python 3.12, uv, FastAPI, Pydantic, pytest, Ruff; React, TypeScript, Vite; Docker Compose and GitHub Actions CI.
+**Implemented:** Python 3.12, uv, FastAPI, Pydantic, pytest, Ruff; React, TypeScript, Vite; Docker Compose and GitHub Actions CI; an MCP server (official Python SDK, stdio).
 
 **Planned:**
 
@@ -156,6 +158,59 @@ docker compose run --rm -it -v "$PWD/backend/tests/fixtures:/guides:ro" backend 
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and manually. Three jobs: backend (`uv sync --locked`, pytest, `ruff check`, `ruff format --check`), frontend (Node from `frontend/.nvmrc`; `npm ci`, typecheck, lint, test, build), and Docker (`scripts/docker_smoke.sh`). It uses no secrets and publishes no images; actions are pinned to commit SHAs.
+
+### MCP server (Claude Desktop)
+
+Roamly can also be used from an MCP client such as Claude Desktop. The MCP server exposes the web app's verification workflow as six tools, so you can paste a guide into a chat, review places with Claude, and read the results with their evidence.
+
+```
+Claude Desktop ──MCP over stdio──> roamly-mcp ──HTTP──> http://127.0.0.1:8080/api ──> FastAPI (Docker)
+```
+
+`roamly-mcp` is a thin client. It never runs the pipeline and holds no API key: every tool call is an HTTP request to the running Roamly API, which owns the runs, their locks, and all secrets. Runs started from Claude are ordinary web runs, so they can also be opened in the browser (`web_url`).
+
+| Tool | What it does | Cost |
+| --- | --- | --- |
+| `start_verification` | Start a run from a guide text and a destination | Paid LLM call (claim extraction) and Nominatim searches |
+| `get_verification_status` | Progress, and each place with the OpenStreetMap object and official website that will be checked; while places need confirmation, the unmatched places and their candidates | None (reads the local API) |
+| `search_place` | Search Nominatim under another name for one unmatched place | Nominatim search; no LLM |
+| `confirm_places` | Record the user's choice (or skip) for every unmatched place | None |
+| `continue_verification` | Verify once places are settled, or resume a failed or interrupted run | Website fetches and several paid LLM calls |
+| `get_verification_result` | Outcomes with explanations, verbatim evidence quotes, and source URLs (`summary`), or the Markdown report (`report`) | None |
+
+**Setup** (macOS paths; use your own absolute paths):
+
+1. Start the app with Docker as described above (`.env` with your real key, `docker compose up --build -d`) and check that http://127.0.0.1:8080 opens. The tools only work while it runs.
+2. Install the backend with the MCP extra once, from `backend/`: `uv sync --extra mcp`. (Claude Desktop should not have to download packages on its first start.)
+3. Find the absolute path of uv with `which uv` (e.g. `/opt/homebrew/bin/uv`); Claude Desktop does not use your shell's `PATH`.
+4. In Claude Desktop, open Settings → Developer → Edit Config, which opens `~/Library/Application Support/Claude/claude_desktop_config.json`, and add:
+
+   ```json
+   {
+     "mcpServers": {
+       "roamly": {
+         "command": "/opt/homebrew/bin/uv",
+         "args": [
+           "--directory", "/absolute/path/to/roamly/backend",
+           "run", "--extra", "mcp", "roamly-mcp"
+         ],
+         "env": { "ROAMLY_API_URL": "http://127.0.0.1:8080" }
+       }
+     }
+   }
+   ```
+
+5. Restart Claude Desktop. The six Roamly tools appear in the chat's tools menu.
+
+**Configuration.** `roamly-mcp` reads one setting, `ROAMLY_API_URL` (default `http://127.0.0.1:8080`, the Docker frontend; use `http://127.0.0.1:8000` with `uv run roamly-web`). It must be a plain `http://127.0.0.1:<port>` or `http://localhost:<port>` address: other hosts, `https`, credentials, paths, queries, and fragments are refused at startup, redirects are never followed, and proxy settings are ignored, so a guide is only ever sent to this machine. Prefer `127.0.0.1`: `localhost` may resolve to IPv6 `::1`, where Docker publishes nothing.
+
+**Secrets and cost.** The DeepSeek key belongs only in the backend's `.env`. Never put it in `claude_desktop_config.json`: the MCP server does not need it and removes `ROAMLY_LLM_API_KEY` from its own environment if it finds it. `start_verification` and `continue_verification` make paid LLM calls, and `search_place` queries Nominatim; their descriptions say so, and Claude Desktop normally asks for permission before a tool runs. Approve these each time rather than allowing them permanently. Tool annotations are hints for the client, not a cost control; the API's own limits still apply (guide length, 20 manual searches per run, agent mode only if enabled in the API's environment).
+
+**Workflow.** `start_verification` returns at once; Roamly works in the background, and Claude polls `get_verification_status` (there is no push notification). Each result has a `next_step` that says what to do. If a place could not be matched, the status lists its candidates (`provider_id`, and `search_name` for candidates from `search_place`). Claude must show them to you and send only your decisions with `confirm_places`; the API accepts only candidates it saved itself, so neither Claude nor anyone else can supply a place or a website. The decisions are final for that run. Then `continue_verification` runs the checks, and `get_verification_result` returns each claim's outcome. "Unable to Verify" means the official websites did not give enough evidence, not that the claim is false.
+
+**Errors.** Tool errors are returned to Claude as `isError` results of the form `code: message`, followed by a next step, for example `run_not_found`, `unknown_candidate`, `not_configured` (the API's `.env` is incomplete; nothing was run), or `api_unreachable` (start Docker). Diagnostics of `roamly-mcp` go to stderr, which Claude Desktop keeps in its MCP logs (on macOS usually `~/Library/Logs/Claude/mcp-server-roamly.log`); stdout carries only MCP messages.
+
+**Limitations.** Local use only (stdio; no remote hosting or authentication). Runs are found by `run_id` only; there is no run list. The server cannot prove that a decision was made by a person; the safeguards are the tool descriptions, the client's approval prompt, and the API's candidate check. `web_url` opens only when the API URL is the Docker frontend. A summary keeps every evidence quote in full, so a guide with many claims gives a long result. Offline tests: `uv run pytest tests/test_mcp_*.py`. A manual demo checklist is in [docs/mcp_demo.md](docs/mcp_demo.md).
 
 ### Local web API
 

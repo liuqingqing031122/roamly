@@ -109,6 +109,9 @@ class ClaimEvidence(BaseModel):
     place_name: str
     status: EvidenceStatus
     reason: EvidenceReason | FetchReason | None = None
+    # page_unavailable with reason `http_error`: the page's HTTP status (None in files
+    # made before it was recorded).
+    http_status: int | None = None
     error: str | None = None
     source_type: SourceType | None = None
     source_url: str | None = None  # the page's final URL
@@ -275,7 +278,7 @@ def extract_evidence(
             continue
         if page.status != "fetched" or not page.text:
             for claim in page_claims:
-                results[claim.id] = _unavailable(claim, page.reason or "no_page")
+                results[claim.id] = _unavailable(claim, page.reason or "no_page", page)
             continue
         page_results, page_issues = _extract_page(page, page_claims, client, cache)
         results.update(page_results)
@@ -284,9 +287,17 @@ def extract_evidence(
     return [results.get(claim.id) or _unavailable(claim, "no_page") for claim in claims], issues
 
 
-def _unavailable(claim: Claim, reason: EvidenceReason | FetchReason) -> ClaimEvidence:
+def _unavailable(
+    claim: Claim, reason: EvidenceReason | FetchReason, page: SourcePage | None = None
+) -> ClaimEvidence:
+    """`page_unavailable` for `reason`; with `page`, an HTTP failure keeps its status."""
+    http_status = page.http_status if page is not None and reason == "http_error" else None
     return ClaimEvidence(
-        claim_id=claim.id, place_name=claim.place_name, status="page_unavailable", reason=reason
+        claim_id=claim.id,
+        place_name=claim.place_name,
+        status="page_unavailable",
+        reason=reason,
+        http_status=http_status,
     )
 
 
@@ -440,7 +451,9 @@ def extract_evidence_retrieved(
         fetched = [p for p in claim_pages if p.status == "fetched" and p.text]
         if not fetched:
             first = claim_pages[0] if claim_pages else None
-            results.append(_unavailable(claim, (first.reason if first else None) or "no_page"))
+            results.append(
+                _unavailable(claim, (first.reason if first else None) or "no_page", first)
+            )
             continue
         for page in fetched:
             if id(page) not in chunks_by_page:

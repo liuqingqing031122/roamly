@@ -266,3 +266,18 @@ def test_fetched_at_and_titles_come_from_the_cited_page() -> None:
     [evidence] = record.evidence
     assert (str(evidence.source_url), evidence.retrieved_at) == (TICKETS_URL, later)
     assert record.fetched_at != later  # the record's time is the homepage's
+
+
+def test_http_failures_keep_their_status() -> None:
+    refused = SourcePage(
+        status="failed", reason="http_error", error="HTTP 403", http_status=403,
+        requested_url=HOME, final_url=HOME, place_name="Torre Exemplo", place_id=None,
+        claim_ids=["claim-1"], website=HOME,
+    )  # fmt: skip
+    records, _, client = run([HOURS, GROUPS], [refused])
+
+    assert [(r.status, r.reason, r.http_status) for r in records] == [
+        ("page_unavailable", "http_error", 403),
+        ("page_unavailable", "no_page", None),
+    ]
+    assert client.calls == []

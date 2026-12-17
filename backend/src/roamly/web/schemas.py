@@ -197,6 +197,9 @@ class PlaceView(BaseModel):
     # After confirmation: "chosen" (with the provider id) or "skipped".
     decision: Literal["chosen", "skipped"] | None
     selected_provider_id: str | None
+    # The place whose website is checked: the automatic match, or the person's choice
+    # once confirmed; None while undecided, after a skip, or if no place was found.
+    resolved_place: CandidateView | None = None
 
 
 class PlacesResponse(BaseModel):

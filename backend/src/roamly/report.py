@@ -39,7 +39,8 @@ FETCH_REASON_TEXT = {
     "unsafe_url": "the website address was refused for safety reasons",
     "timeout": "the website did not respond in time",
     "network_error": "the website could not be reached",
-    "http_error": "the website returned an error page",
+    # Used when the status is not known (files made before it was recorded).
+    "http_error": "the website answered with an HTTP error",
     "too_many_redirects": "the website redirected too many times",
     "not_html": "the website did not return a web page",
     "too_large": "the web page was too large to process",
@@ -51,6 +52,31 @@ FETCH_REASON_TEXT = {
     "llm_error": "the evidence extraction step failed",
     "missing_from_response": "the evidence extraction step returned no result for this claim",
 }
+
+
+def fetch_reason_text(reason: str, http_status: int | None = None) -> str:
+    """A plain sentence for why a page was not available.
+
+    HTTP failures name the status code and only what that code itself says; the reason
+    behind a refusal (a block, a region limit, ...) is not known, so it is not guessed.
+    """
+    if reason == "http_error" and http_status is not None:
+        return http_error_text(http_status)
+    return FETCH_REASON_TEXT.get(reason, "the evidence was not available")
+
+
+def http_error_text(status: int) -> str:
+    if status in (401, 403):
+        meaning = "the website refused access"
+    elif status in (404, 410):
+        meaning = "the website reported that the page was not found"
+    elif status == 429:
+        meaning = "the website refused the request because of too many requests"
+    elif 500 <= status < 600:
+        meaning = "the website reported a server error"
+    else:
+        meaning = "the website did not return the page"
+    return f"{meaning} (HTTP {status})"
 
 
 class ReportError(ValueError):
@@ -274,8 +300,7 @@ def user_reason_text(verification: ClaimVerification, record: ClaimEvidence) -> 
     the raw error), and Unable to Verify without evidence says that nothing was found.
     """
     if verification.status == "not_verified":
-        text = FETCH_REASON_TEXT.get(record.reason or "", "the evidence was not available")
-        return f"Not verified: {text}."
+        return f"Not verified: {fetch_reason_text(record.reason or '', record.http_status)}."
     if verification.status == "failed":
         cause = FAILED_LLM_ERROR_TEXT if verification.reason == "llm_error" else FAILED_OUTPUT_TEXT
         return f"{cause} {FAILED_ADVICE_TEXT}"
@@ -286,8 +311,7 @@ def user_reason_text(verification: ClaimVerification, record: ClaimEvidence) -> 
 
 def _not_verified_reason(record: ClaimEvidence) -> str:
     reason = record.reason or "unknown"
-    text = FETCH_REASON_TEXT.get(reason, "the evidence was not available")
-    return f"{text} (`{reason}`)"
+    return f"{fetch_reason_text(reason, record.http_status)} (`{reason}`)"
 
 
 def _evidence_lines(record: ClaimEvidence, verification: ClaimVerification) -> list[str]:

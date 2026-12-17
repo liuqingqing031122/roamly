@@ -8,10 +8,12 @@ from roamly.report import (
     ReportSummary,
     display_label,
     escape_inline,
+    fetch_reason_text,
     quote_block,
     render_report,
     safe_url,
     summarize,
+    user_reason_text,
 )
 from roamly.verification import ClaimVerification
 from roamly.verification_cli import VerificationFile
@@ -40,7 +42,9 @@ def set_result(result: VerificationFile, index: int, **fields: object) -> None:
     result.claims[index] = ClaimVerification.model_validate(data)
 
 
-def not_verified(result: VerificationFile, index: int, reason: str) -> None:
+def not_verified(
+    result: VerificationFile, index: int, reason: str, http_status: int | None = None
+) -> None:
     """Make claim `index` look as if its page had not been available."""
     record = result.evidence.claims[index]
     result.evidence.claims[index] = record.model_validate(
@@ -49,6 +53,7 @@ def not_verified(result: VerificationFile, index: int, reason: str) -> None:
             "place_name": record.place_name,
             "status": "page_unavailable",
             "reason": reason,
+            "http_status": http_status,
         }
     )
     set_result(
@@ -442,3 +447,71 @@ def test_missing_claim_is_an_error() -> None:
 
     with pytest.raises(ReportError, match="claim-1"):
         report(result)
+
+
+# --- HTTP failures ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (403, "the website refused access (HTTP 403)"),
+        (401, "the website refused access (HTTP 401)"),
+        (404, "the website reported that the page was not found (HTTP 404)"),
+        (410, "the website reported that the page was not found (HTTP 410)"),
+        (429, "the website refused the request because of too many requests (HTTP 429)"),
+        (500, "the website reported a server error (HTTP 500)"),
+        (503, "the website reported a server error (HTTP 503)"),
+        (418, "the website did not return the page (HTTP 418)"),
+        (204, "the website did not return the page (HTTP 204)"),
+    ],
+)
+def test_http_errors_name_their_status(status: int, text: str) -> None:
+    assert fetch_reason_text("http_error", status) == text
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("http_error", "the website answered with an HTTP error"),  # status not recorded
+        ("timeout", "the website did not respond in time"),
+        ("network_error", "the website could not be reached"),
+        ("robots_disallowed", "the website's robots.txt does not allow automated access"),
+        ("no_text", "the web page contained no readable text"),
+        ("something_new", "the evidence was not available"),
+    ],
+)
+def test_other_reasons_are_unchanged(reason: str, text: str) -> None:
+    assert fetch_reason_text(reason) == text
+    assert fetch_reason_text(reason, 403 if reason != "http_error" else None) == text
+
+
+def test_a_refused_page_is_not_verified_with_its_status() -> None:
+    result = porto()
+    not_verified(result, 0, "http_error", http_status=403)
+
+    claim1 = section(report(result), 1)
+    record, verification = result.evidence.claims[0], result.claims[0]
+
+    assert "### 1. Lello Bookshop: Not Verified" in claim1
+    assert (
+        "**Why it was not verified:** the website refused access (HTTP 403) (`http_error`)."
+        in claim1
+    )
+    assert "error page" not in claim1
+    assert user_reason_text(verification, record) == (
+        "Not verified: the website refused access (HTTP 403)."
+    )
+    assert verification.verdict is None and verification.evidence_reason == "http_error"
+
+
+def test_files_without_a_recorded_status_still_load_and_read_neutrally() -> None:
+    result = porto()
+    not_verified(result, 0, "http_error")
+    data = result.model_dump(mode="json")
+    del data["evidence"]["claims"][0]["http_status"]  # as written before the field existed
+
+    old = VerificationFile.model_validate(data)
+
+    assert old.evidence.claims[0].http_status is None
+    assert "the website answered with an HTTP error (`http_error`)" in section(report(old), 1)

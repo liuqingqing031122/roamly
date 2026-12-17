@@ -286,7 +286,30 @@ def test_unusable_pages_give_page_unavailable_without_llm_calls(
     )
 
     assert (result.status, result.reason, result.evidence) == ("page_unavailable", reason, [])
+    assert result.http_status is None  # only HTTP failures carry a status
     assert client.calls == 0 and issues == []
+
+
+@pytest.mark.parametrize("status", [403, 404, 500])
+def test_http_failures_keep_the_page_status(status: int) -> None:
+    fields = {
+        "status": "failed",
+        "reason": "http_error",
+        "error": f"HTTP {status}",
+        "http_status": status,
+        "text": "",
+        "fetched_at": None,
+    }
+    client = FailingClient(AssertionError("the LLM must not be called"))
+
+    [result], _ = extract_evidence([TOWER_HOURS], [page("Torre", ["claim-3"], **fields)], client)
+
+    assert (result.status, result.reason, result.http_status) == (
+        "page_unavailable",
+        "http_error",
+        status,
+    )
+    assert client.calls == 0
 
 
 def test_claim_without_page() -> None:

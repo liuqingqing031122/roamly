@@ -609,10 +609,12 @@ class WebRuns:
         for index, resolution in enumerate(places.resolutions):
             pending = resolution.status != "resolved"
             decision, selected = None, None
+            after = resolution
             if confirmed is not None and pending:
                 after = confirmed.resolutions[index]
                 decision = "chosen" if after.status == "resolved" else "skipped"
                 selected = after.place.provider_id if after.place else None
+            resolved = after.place if after.status == "resolved" else None
             views.append(
                 PlaceView(
                     index=index,
@@ -636,6 +638,9 @@ class WebRuns:
                     ],
                     decision=decision,
                     selected_provider_id=selected,
+                    resolved_place=self._candidate_views([resolved], destination)[0]
+                    if resolved is not None
+                    else None,
                 )
             )
         return views
